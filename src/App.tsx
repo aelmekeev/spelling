@@ -1,0 +1,367 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { ExplainVerdict, ValidatedWordInput } from '../shared/validation.ts';
+import { ExplainPractice } from './components/ExplainPractice.tsx';
+import { Header, type ActiveTab } from './components/Header.tsx';
+import { HomeDashboard } from './components/HomeDashboard.tsx';
+import { MeaningPractice } from './components/MeaningPractice.tsx';
+import { SessionSummary } from './components/SessionSummary.tsx';
+import { SettingsDialog } from './components/SettingsDialog.tsx';
+import { SpellingPractice } from './components/SpellingPractice.tsx';
+import { WordEditorDialog } from './components/WordEditorDialog.tsx';
+import { WordLibrary } from './components/WordLibrary.tsx';
+import { stopSpeaking } from './lib/audio.ts';
+import { buildPracticeSession, updateWordProgressForMode } from './lib/spacedRepetition.ts';
+import { createStarterWords } from './lib/starterWords.ts';
+import {
+  deleteWord,
+  importWordsBatch,
+  listWords,
+  loadSettings,
+  saveSettings,
+  saveWord,
+  saveWordProgress,
+} from './lib/storage/adapter.ts';
+import type {
+  AppSettings,
+  PracticeMode,
+  SessionCard,
+  SessionResultItem,
+  WordEntry,
+} from './types/word.ts';
+
+interface LastSessionConfig {
+  mode: PracticeMode;
+  count: number;
+  tagFilter: string;
+  trickyOnly: boolean;
+}
+
+export function App() {
+  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [words, setWords] = useState<WordEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [liveStatus, setLiveStatus] = useState('');
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('practice');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingWord, setEditingWord] = useState<WordEntry | null>(null);
+
+  // Active practice session state
+  const [sessionCards, setSessionCards] = useState<SessionCard[]>([]);
+  const [sessionIndex, setSessionIndex] = useState(0);
+  const [sessionResults, setSessionResults] = useState<SessionResultItem[]>([]);
+  const [sessionDone, setSessionDone] = useState(false);
+  const [lastSessionConfig, setLastSessionConfig] = useState<LastSessionConfig>({
+    mode: 'spelling',
+    count: 8,
+    tagFilter: '__all__',
+    trickyOnly: false,
+  });
+
+  const inSession = sessionCards.length > 0;
+
+  // Apply theme attribute to document root
+  useEffect(() => {
+    document.documentElement.dataset.theme = settings.theme;
+  }, [settings.theme]);
+
+  // Keep page <title> accurate per view (accessibility best practice)
+  useEffect(() => {
+    if (inSession) {
+      document.title = sessionDone
+        ? 'Session Complete | Wordbook 11+'
+        : `Practising (${Math.min(sessionIndex + 1, sessionCards.length)}/${sessionCards.length}) | Wordbook 11+`;
+    } else if (activeTab === 'words') {
+      document.title = 'Word List | Wordbook 11+';
+    } else {
+      document.title = 'Wordbook 11+ — Spelling & Vocabulary';
+    }
+  }, [activeTab, inSession, sessionDone, sessionIndex, sessionCards.length]);
+
+  const refreshWords = useCallback(async (activeSettings: AppSettings) => {
+    setLoading(true);
+    setBannerError(null);
+    try {
+      const loaded = await listWords(activeSettings);
+      setWords(loaded);
+    } catch (err) {
+      setBannerError(
+        err instanceof Error ? err.message : 'Could not load words from storage.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshWords(settings);
+  }, [settings.backendMode, settings.serverUrl, settings.serverPasscode, refreshWords]);
+
+  const handleSaveSettings = (next: AppSettings) => {
+    saveSettings(next);
+    setSettings(next);
+    setLiveStatus('Settings saved.');
+  };
+
+  const handleSaveWord = async (input: ValidatedWordInput, existing?: WordEntry) => {
+    const saved = await saveWord(settings, input, existing);
+    setWords((prev) => {
+      const idx = prev.findIndex((w) => w.id === saved.id);
+      if (idx === -1) return [saved, ...prev];
+      const next = [...prev];
+      next[idx] = saved;
+      return next;
+    });
+    setLiveStatus(`Saved ${saved.word}.`);
+  };
+
+  const handleDeleteWord = async (id: string) => {
+    await deleteWord(settings, id);
+    setWords((prev) => prev.filter((w) => w.id !== id));
+    setLiveStatus('Word deleted.');
+  };
+
+  const handleLoadStarterWords = async () => {
+    const starters = createStarterWords();
+    const existingLower = new Set(words.map((w) => w.word.toLowerCase()));
+    const fresh = starters.filter((s) => !existingLower.has(s.word.toLowerCase()));
+    if (fresh.length === 0) return;
+    await importWordsBatch(settings, fresh);
+    await refreshWords(settings);
+    setLiveStatus(`Loaded ${fresh.length} starter 11+ words.`);
+  };
+
+  const handleImportWords = async (imported: WordEntry[]) => {
+    await importWordsBatch(settings, imported);
+    await refreshWords(settings);
+  };
+
+  const startSession = (config: LastSessionConfig) => {
+    const cards = buildPracticeSession({
+      words,
+      mode: config.mode,
+      count: config.count,
+      tagFilter: config.tagFilter,
+      trickyOnly: config.trickyOnly,
+    });
+    if (cards.length === 0) {
+      setBannerError(
+        config.mode === 'meaning'
+          ? 'No matching words have a definition yet. Add definitions in Word List first.'
+          : 'No words match those filters yet.'
+      );
+      return;
+    }
+    setBannerError(null);
+    setLastSessionConfig(config);
+    setSessionCards(cards);
+    setSessionIndex(0);
+    setSessionResults([]);
+    setSessionDone(false);
+    setActiveTab('practice');
+  };
+
+  const exitSession = () => {
+    stopSpeaking();
+    setSessionCards([]);
+    setSessionIndex(0);
+    setSessionResults([]);
+    setSessionDone(false);
+  };
+
+  const handleCardComplete = async (
+    outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict,
+    detail?: string
+  ) => {
+    const current = sessionCards[sessionIndex];
+    if (!current) return;
+
+    const nextProgress = updateWordProgressForMode(
+      current.word.progress,
+      current.mode,
+      outcome
+    );
+
+    // Optimistic update + persist
+    setWords((prev) =>
+      prev.map((w) => (w.id === current.word.id ? { ...w, progress: nextProgress } : w))
+    );
+    try {
+      await saveWordProgress(settings, current.word, nextProgress);
+    } catch {
+      // Non-blocking during practice
+    }
+
+    const resultItem: SessionResultItem = {
+      wordId: current.word.id,
+      word: current.word.word,
+      mode: current.mode,
+      outcome,
+      detail,
+    };
+    const nextResults = [...sessionResults, resultItem];
+    setSessionResults(nextResults);
+
+    if (sessionIndex + 1 >= sessionCards.length) {
+      setSessionDone(true);
+    } else {
+      setSessionIndex((i) => i + 1);
+    }
+  };
+
+  const currentCard = sessionCards[sessionIndex] ?? null;
+  const progressPct =
+    sessionCards.length > 0
+      ? Math.round(((sessionDone ? sessionCards.length : sessionIndex) / sessionCards.length) * 100)
+      : 0;
+
+  return (
+    <div className="app-shell">
+      <Header
+        activeTab={activeTab}
+        inSession={inSession}
+        wordCount={words.length}
+        onSelectTab={(tab) => {
+          if (inSession) exitSession();
+          setActiveTab(tab);
+        }}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <main id="main-content" className="app-main">
+        {/* Centralized polite live region for screen-reader status announcements */}
+        <div className="visually-hidden" aria-live="polite">
+          {liveStatus}
+        </div>
+
+        {bannerError ? (
+          <div
+            className="inline-banner inline-banner-error"
+            role="alert"
+            style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+          >
+            <span>{bannerError}</span>
+            <button type="button" className="btn btn-sm" onClick={() => setBannerError(null)}>
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+
+        {loading ? (
+          <div className="card">
+            <p style={{ margin: 0, color: 'var(--ink-muted)' }}>Loading your wordbook…</p>
+          </div>
+        ) : inSession ? (
+          <div className="practice-shell">
+            <div className="practice-topbar">
+              <button type="button" className="btn btn-sm" onClick={exitSession}>
+                ← End session
+              </button>
+              <div
+                className="progress-track"
+                role="progressbar"
+                aria-valuenow={progressPct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Session progress"
+              >
+                <div className="progress-fill" style={{ width: `${progressPct}%` }} />
+              </div>
+              <span className="practice-counter">
+                {sessionDone
+                  ? `${sessionCards.length} / ${sessionCards.length}`
+                  : `${sessionIndex + 1} / ${sessionCards.length}`}
+              </span>
+            </div>
+
+            {sessionDone ? (
+              <SessionSummary
+                results={sessionResults}
+                onPracticeAgain={() => startSession(lastSessionConfig)}
+                onPracticeTricky={() =>
+                  startSession({ ...lastSessionConfig, trickyOnly: true })
+                }
+                onBackHome={exitSession}
+              />
+            ) : currentCard ? (
+              currentCard.mode === 'spelling' ? (
+                <SpellingPractice
+                  key={`${currentCard.word.id}-${sessionIndex}`}
+                  word={currentCard.word}
+                  settings={settings}
+                  onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
+                />
+              ) : currentCard.mode === 'meaning' ? (
+                <MeaningPractice
+                  key={`${currentCard.word.id}-${sessionIndex}`}
+                  word={currentCard.word}
+                  allWords={words}
+                  settings={settings}
+                  onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
+                />
+              ) : (
+                <ExplainPractice
+                  key={`${currentCard.word.id}-${sessionIndex}`}
+                  word={currentCard.word}
+                  settings={settings}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
+                />
+              )
+            ) : null}
+          </div>
+        ) : activeTab === 'words' ? (
+          <WordLibrary
+            words={words}
+            settings={settings}
+            onAddWordClick={() => {
+              setEditingWord(null);
+              setEditorOpen(true);
+            }}
+            onQuickSaveWord={async (input) => {
+              await handleSaveWord(input as ValidatedWordInput);
+            }}
+            onEditWord={(w) => {
+              setEditingWord(w);
+              setEditorOpen(true);
+            }}
+            onDeleteWord={handleDeleteWord}
+            onImportWords={handleImportWords}
+            onLoadStarterWords={handleLoadStarterWords}
+          />
+        ) : (
+          <HomeDashboard
+            words={words}
+            settings={settings}
+            onStartSession={startSession}
+            onQuickAddWord={() => {
+              setEditingWord(null);
+              setEditorOpen(true);
+            }}
+            onLoadStarterWords={() => void handleLoadStarterWords()}
+          />
+        )}
+      </main>
+
+      <WordEditorDialog
+        open={editorOpen}
+        editingWord={editingWord}
+        settings={settings}
+        onClose={() => {
+          setEditorOpen(false);
+          setEditingWord(null);
+        }}
+        onSave={handleSaveWord}
+      />
+
+      <SettingsDialog
+        open={settingsOpen}
+        settings={settings}
+        onClose={() => setSettingsOpen(false)}
+        onSave={handleSaveSettings}
+      />
+    </div>
+  );
+}

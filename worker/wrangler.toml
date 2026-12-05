@@ -1,0 +1,24 @@
+name = "wordbook-11plus-worker"
+main = "src/index.ts"
+compatibility_date = "2025-03-01"
+
+# Set ALLOWED_ORIGINS to your GitHub Pages origin (comma-separated if multiple).
+# Example: "https://yourusername.github.io,http://localhost:5173"
+[vars]
+ALLOWED_ORIGINS = "http://localhost:5173"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
+AI_RATE_LIMIT_PER_10M = "40"
+
+# Create your D1 database once with:
+#   npx wrangler d1 create wordbook-11plus
+# Then paste the returned database_id below and run:
+#   npx wrangler d1 execute wordbook-11plus --remote --file=./schema.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "wordbook-11plus"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Store sensitive secrets via Wrangler (NEVER put them in this file):
+#   npx wrangler secret put GEMINI_API_KEY
+#   npx wrangler secret put APP_PASSCODE

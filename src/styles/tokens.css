@@ -1,0 +1,102 @@
+/* Editorial Study Notebook Theme Tokens
+ * Calm, legible, high-contrast palettes suited to an 11+ student.
+ */
+
+:root,
+[data-theme='paper'] {
+  --bg: #f6f2ea;
+  --surface: #fdfbf7;
+  --surface-subtle: #efeae0;
+  --surface-hover: #e8e1d4;
+  --border: #ddd5c7;
+  --border-strong: #c5baa8;
+
+  --ink: #1d2530;
+  --ink-muted: #556070;
+  --ink-subtle: #707b8a;
+
+  --accent: #26466d;
+  --accent-hover: #1d3656;
+  --accent-soft: #e6edf5;
+  --accent-ink: #ffffff;
+
+  --success: #246b4c;
+  --success-soft: #e3f2ea;
+  --warn: #9c5b14;
+  --warn-soft: #f9eedc;
+  --danger: #a83232;
+  --danger-soft: #fae7e7;
+
+  --key-bg: #ffffff;
+  --key-bg-active: #e6edf5;
+  --key-border: #cfc6b6;
+  --key-shadow: 0 2px 0 #c9bfb0;
+
+  --shadow-card: 0 1px 2px rgba(29, 37, 48, 0.05), 0 8px 24px rgba(29, 37, 48, 0.04);
+  --shadow-dialog: 0 24px 60px rgba(20, 28, 40, 0.22);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-pill: 999px;
+}
+
+[data-theme='crisp'] {
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-subtle: #edf1f6;
+  --surface-hover: #e3e9f1;
+  --border: #d8e0ea;
+  --border-strong: #bac6d6;
+
+  --ink: #161e29;
+  --ink-muted: #4d5b6e;
+  --ink-subtle: #6b788b;
+
+  --accent: #214e8a;
+  --accent-hover: #193d6e;
+  --accent-soft: #e5effc;
+  --accent-ink: #ffffff;
+
+  --key-bg: #ffffff;
+  --key-bg-active: #e5effc;
+  --key-border: #ccd6e4;
+  --key-shadow: 0 2px 0 #c4cfe0;
+}
+
+[data-theme='evening'] {
+  --bg: #151a22;
+  --surface: #1d2430;
+  --surface-subtle: #252e3d;
+  --surface-hover: #2d3849;
+  --border: #313d50;
+  --border-strong: #465670;
+
+  --ink: #f0f3f7;
+  --ink-muted: #b0bccb;
+  --ink-subtle: #8b99ac;
+
+  --accent: #7da8de;
+  --accent-hover: #97bce8;
+  --accent-soft: #24354d;
+  --accent-ink: #101722;
+
+  --success: #6bc49c;
+  --success-soft: #1d362b;
+  --warn: #e5ad5e;
+  --warn-soft: #3a2e1d;
+  --danger: #e58282;
+  --danger-soft: #3c2224;
+
+  --key-bg: #263040;
+  --key-bg-active: #34445c;
+  --key-border: #3a475c;
+  --key-shadow: 0 2px 0 #10151d;
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25), 0 10px 26px rgba(0, 0, 0, 0.22);
+  --shadow-dialog: 0 24px 64px rgba(0, 0, 0, 0.55);
+}

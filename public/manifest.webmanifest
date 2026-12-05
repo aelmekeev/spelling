@@ -1,0 +1,18 @@
+{
+  "name": "Wordbook 11+ — Spelling & Vocabulary",
+  "short_name": "Wordbook 11+",
+  "description": "British English 11+ spelling, vocabulary meaning, and voice explanation practice.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f7f4ee",
+  "theme_color": "#26466d",
+  "lang": "en-GB",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

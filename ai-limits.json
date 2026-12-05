@@ -1,0 +1,22 @@
+{
+  "enabled": true,
+  "burstWindowMinutes": 10,
+  "maxRequestsPerBurstWindow": 20,
+  "perDay": {
+    "totalRequests": 60,
+    "enrichRequests": 25,
+    "ttsRequests": 30,
+    "explainRequests": 20,
+    "estimatedTokens": 120000
+  },
+  "perMonth": {
+    "totalRequests": 600,
+    "estimatedTokens": 1000000,
+    "estimatedCostUsd": 2.0
+  },
+  "pricingUsdPer1M": {
+    "inputTokens": 0.25,
+    "outputTokens": 1.5,
+    "ttsRequestFlatUsd": 0.002
+  }
+}
