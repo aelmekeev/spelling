@@ -9,8 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "server": "node server/index.mjs",
-    "server:dev": "node --watch server/index.mjs"
+    "worker:dev": "npm --prefix worker run dev",
+    "worker:typecheck": "npm --prefix worker run typecheck",
+    "worker:deploy": "npm --prefix worker run deploy"
   },
   "dependencies": {
     "react": "^19.0.0",

@@ -232,7 +232,7 @@ export function ExplainPractice({
         {!secureOk || !micSupported ? (
           <div className="inline-banner inline-banner-error" role="alert">
             {!secureOk
-              ? 'iPad and desktop browsers require HTTPS (or localhost) to use the microphone. Host on GitHub Pages or use Tailscale HTTPS on your local network.'
+              ? 'iPad and desktop browsers require HTTPS (or localhost) to use the microphone.'
               : 'Voice recording is not supported in this browser.'}
           </div>
         ) : null}

@@ -123,7 +123,7 @@ export interface AdminUserSummary {
 export interface AppSettings {
   theme: ThemeName;
   backendMode: BackendMode;
-  /** Used when backendMode === 'remote-server' (Local Node server or Cloudflare Worker URL) */
+  /** Used when backendMode === 'remote-server' (Cloudflare Worker URL) */
   serverUrl: string;
   /** Legacy field retained for compatibility; user auth uses signed session tokens */
   serverPasscode: string;

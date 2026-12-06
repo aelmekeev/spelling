@@ -217,7 +217,7 @@ export function SettingsDialog({
               This device only (IndexedDB + direct Gemini key)
             </option>
             <option value="remote-server">
-              Shared server (Cloudflare Worker or Local Network server)
+              Shared server (Cloudflare Worker)
             </option>
           </select>
         </div>
@@ -239,7 +239,7 @@ export function SettingsDialog({
               />
               <p className="field-hint">
                 Never committed to git. For shared sync across devices without putting your key in the
-                browser, switch to Shared Server mode (Cloudflare Worker or Local Node Server).
+                browser, switch to Shared Server mode (Cloudflare Worker).
               </p>
             </div>
 
@@ -276,7 +276,7 @@ export function SettingsDialog({
           <>
             <div className="field-group">
               <label htmlFor="set-server-url" className="field-label">
-                Server or Cloudflare Worker URL
+                Cloudflare Worker URL
               </label>
               <input
                 id="set-server-url"

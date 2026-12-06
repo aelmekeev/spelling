@@ -53,7 +53,7 @@ export class VoiceRecorderSession {
   }): Promise<void> {
     if (!isSecureContextForMic()) {
       throw new Error(
-        'Microphone recording requires HTTPS (or localhost). On a local network, serve via Tailscale HTTPS or use GitHub Pages.'
+        'Microphone recording requires HTTPS (or localhost).'
       );
     }
     if (!isVoiceRecordingSupported()) {

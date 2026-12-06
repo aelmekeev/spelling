@@ -1,0 +1,503 @@
+import { computeUserStats } from '../../../shared/stats.ts';
+import {
+  defaultWordProgress,
+  LIMITS,
+  sanitizePlainText,
+  validateId,
+  validateProgress,
+  validateWordPayload,
+} from '../../../shared/validation.ts';
+import { rowToCommonWord, rowToStatsEvent, rowToUserWord } from '../dbHelpers.ts';
+import { generateId, jsonResponse, readBoundedJson } from '../http.ts';
+import type {
+  AuthedRequestContext,
+  CommonWordRow,
+  PracticeEventRow,
+  UserWordRow,
+} from '../types.ts';
+
+const VALID_MODES = new Set(['spelling', 'meaning', 'explain']);
+const VALID_OUTCOMES = new Set(['correct', 'hinted', 'incorrect', 'spot_on', 'almost', 'not_quite']);
+
+export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Response | null> {
+  const { request, env, pathname, origin, allowedOrigins, session } = ctx;
+
+  if (pathname === '/api/stats' && request.method === 'GET') {
+    if (session.role === 'admin') {
+      return jsonResponse({ error: 'Use /api/admin/users/:id/stats as Admin.' }, 400, origin, allowedOrigins);
+    }
+    const [wordsRes, eventsRes] = await Promise.all([
+      env.DB.prepare('SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC')
+        .bind(session.sub)
+        .all<UserWordRow>(),
+      env.DB.prepare(
+        'SELECT * FROM practice_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 500'
+      )
+        .bind(session.sub)
+        .all<PracticeEventRow>(),
+    ]);
+    return jsonResponse(
+      {
+        stats: computeUserStats(
+          (wordsRes.results ?? []).map(rowToUserWord),
+          (eventsRes.results ?? []).map(rowToStatsEvent)
+        ),
+      },
+      200,
+      origin,
+      allowedOrigins
+    );
+  }
+
+  if (!pathname.startsWith('/api/words')) return null;
+
+  if (pathname === '/api/words' && request.method === 'GET') {
+    if (session.role === 'admin') return jsonResponse({ words: [] }, 200, origin, allowedOrigins);
+    const result = await env.DB.prepare(
+      'SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
+    )
+      .bind(session.sub, LIMITS.maxWordsTotal)
+      .all<UserWordRow>();
+    return jsonResponse(
+      { words: (result.results ?? []).map(rowToUserWord) },
+      200,
+      origin,
+      allowedOrigins
+    );
+  }
+
+  // Bulk-add all common words with a tag into the user's notebook
+  if (pathname === '/api/words/bulk-from-tag' && request.method === 'POST') {
+    if (session.role === 'admin') {
+      return jsonResponse({ error: 'Admin manages words via /api/common-words.' }, 403, origin, allowedOrigins);
+    }
+    const parsed = await readBoundedJson(request, 16 * 1024);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
+    const tag = sanitizePlainText((parsed.data as { tag?: unknown })?.tag ?? '', 32);
+    if (!tag) return jsonResponse({ error: 'Please choose a tag.' }, 400, origin, allowedOrigins);
+    const tagLower = tag.toLowerCase();
+
+    const [commonRes, existingRes] = await Promise.all([
+      env.DB.prepare(
+        'SELECT * FROM common_words ORDER BY curated_by_admin DESC, flagged ASC, updated_at DESC LIMIT 2000'
+      ).all<CommonWordRow>(),
+      env.DB.prepare('SELECT * FROM user_words WHERE user_id = ?')
+        .bind(session.sub)
+        .all<UserWordRow>(),
+    ]);
+
+    const existingByLower = new Map<string, ReturnType<typeof rowToUserWord>>();
+    for (const r of existingRes.results ?? []) {
+      existingByLower.set(r.word.trim().toLowerCase(), rowToUserWord(r));
+    }
+
+    const seenCommon = new Set<string>();
+    const toAdd: ReturnType<typeof rowToCommonWord>[] = [];
+    const toTagExisting: ReturnType<typeof rowToUserWord>[] = [];
+    let skippedCount = 0;
+
+    for (const r of commonRes.results ?? []) {
+      const cw = rowToCommonWord(r);
+      if (!cw.tags.some((t) => t.toLowerCase() === tagLower)) continue;
+      if (seenCommon.has(r.word_lower)) continue;
+      seenCommon.add(r.word_lower);
+
+      const owned = existingByLower.get(r.word_lower);
+      if (owned) {
+        const hasTag = owned.tags.some((t) => t.toLowerCase() === tagLower);
+        if (!hasTag && owned.tags.length < 8) {
+          toTagExisting.push(owned);
+        } else {
+          skippedCount += 1;
+        }
+        continue;
+      }
+      toAdd.push(cw);
+    }
+
+    const now = new Date().toISOString();
+    const progress = defaultWordProgress(now);
+
+    if (session.readOnly) {
+      const simulated = toAdd.map((cw) => ({
+        id: generateId('w'),
+        commonWordId: cw.id,
+        word: cw.word,
+        partOfSpeech: cw.partOfSpeech,
+        syllables: cw.syllables,
+        definition: cw.definition,
+        definitions: cw.definitions,
+        exampleSentences: cw.exampleSentences,
+        distractors: cw.distractors,
+        synonyms: cw.synonyms,
+        antonyms: cw.antonyms,
+        spellingTip: cw.spellingTip,
+        tags: cw.tags.some((t) => t.toLowerCase() === tagLower) ? cw.tags : [...cw.tags, tag],
+        progress,
+        createdAt: now,
+        updatedAt: now,
+      }));
+      const simulatedUpdated = toTagExisting.map((owned) => ({
+        ...owned,
+        tags: [...owned.tags, tag],
+        updatedAt: now,
+      }));
+      return jsonResponse(
+        {
+          previewOnly: true,
+          saved: false,
+          addedCount: simulated.length,
+          taggedExistingCount: simulatedUpdated.length,
+          skippedCount,
+          words: simulated,
+          updatedWords: simulatedUpdated,
+        },
+        200,
+        origin,
+        allowedOrigins
+      );
+    }
+
+    const statements: D1PreparedStatement[] = [];
+    const inserted: ReturnType<typeof rowToUserWord>[] = [];
+    const updatedWords: ReturnType<typeof rowToUserWord>[] = [];
+    const insertSql = `INSERT INTO user_words (
+      id, user_id, common_word_id, word, part_of_speech, syllables, definition, definitions_json,
+      example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+      spelling_tip, tags_json, progress_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const updateTagsSql =
+      'UPDATE user_words SET tags_json = ?, updated_at = ? WHERE id = ? AND user_id = ?';
+
+    for (const cw of toAdd) {
+      const id = generateId('w');
+      const finalTags = cw.tags.some((t) => t.toLowerCase() === tagLower)
+        ? cw.tags
+        : [...cw.tags, tag];
+      statements.push(
+        env.DB.prepare(insertSql).bind(
+          id,
+          session.sub,
+          cw.id,
+          cw.word,
+          cw.partOfSpeech,
+          cw.syllables,
+          cw.definition,
+          JSON.stringify(cw.definitions),
+          JSON.stringify(cw.exampleSentences),
+          JSON.stringify(cw.distractors),
+          JSON.stringify(cw.synonyms),
+          JSON.stringify(cw.antonyms),
+          cw.spellingTip,
+          JSON.stringify(finalTags),
+          JSON.stringify(progress),
+          now,
+          now
+        )
+      );
+      inserted.push({
+        id,
+        commonWordId: cw.id,
+        word: cw.word,
+        partOfSpeech: cw.partOfSpeech,
+        syllables: cw.syllables,
+        definition: cw.definition,
+        definitions: cw.definitions,
+        exampleSentences: cw.exampleSentences,
+        distractors: cw.distractors,
+        synonyms: cw.synonyms,
+        antonyms: cw.antonyms,
+        spellingTip: cw.spellingTip,
+        tags: finalTags,
+        progress,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    // Only updates tags_json + updated_at; progress_json and practice_events remain untouched
+    for (const owned of toTagExisting) {
+      const nextTags = [...owned.tags, tag];
+      statements.push(
+        env.DB.prepare(updateTagsSql).bind(JSON.stringify(nextTags), now, owned.id, session.sub)
+      );
+      updatedWords.push({ ...owned, tags: nextTags, updatedAt: now });
+    }
+
+    if (statements.length > 0) {
+      await env.DB.batch(statements);
+    }
+
+    return jsonResponse(
+      {
+        addedCount: inserted.length,
+        taggedExistingCount: updatedWords.length,
+        skippedCount,
+        words: inserted,
+        updatedWords,
+      },
+      201,
+      origin,
+      allowedOrigins
+    );
+  }
+
+  if (pathname === '/api/words' && request.method === 'POST') {
+    if (session.role === 'admin') {
+      return jsonResponse({ error: 'Admin manages words via /api/common-words.' }, 403, origin, allowedOrigins);
+    }
+    const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
+    if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
+    const validated = validateWordPayload(parsed.data);
+    if (!validated.ok) return jsonResponse({ error: validated.error }, 400, origin, allowedOrigins);
+    const rawCommonId = (parsed.data as { commonWordId?: unknown })?.commonWordId;
+    const commonIdCheck =
+      typeof rawCommonId === 'string' && rawCommonId ? validateId(rawCommonId) : null;
+
+    const now = new Date().toISOString();
+    const id = generateId('w');
+    const progress = defaultWordProgress(now);
+
+    if (session.readOnly) {
+      return jsonResponse(
+        {
+          previewOnly: true,
+          saved: false,
+          word: { id, ...validated.value, progress, createdAt: now, updatedAt: now },
+        },
+        200,
+        origin,
+        allowedOrigins
+      );
+    }
+
+    let linkedCommonId: string | null = commonIdCheck?.ok ? commonIdCheck.value : null;
+    if (!linkedCommonId) {
+      const existingCommon = await env.DB.prepare(
+        'SELECT id FROM common_words WHERE word_lower = ? LIMIT 1'
+      )
+        .bind(validated.value.word.toLowerCase())
+        .first<{ id: string }>();
+      if (existingCommon) {
+        linkedCommonId = existingCommon.id;
+      } else {
+        linkedCommonId = generateId('cw');
+        await env.DB.prepare(
+          `INSERT INTO common_words (
+            id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
+            example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+            spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+            flagged_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
+        )
+          .bind(
+            linkedCommonId,
+            validated.value.word,
+            validated.value.word.toLowerCase(),
+            validated.value.partOfSpeech,
+            validated.value.syllables,
+            validated.value.definition,
+            JSON.stringify(validated.value.definitions),
+            JSON.stringify(validated.value.exampleSentences),
+            JSON.stringify(validated.value.distractors),
+            JSON.stringify(validated.value.synonyms),
+            JSON.stringify(validated.value.antonyms),
+            validated.value.spellingTip,
+            JSON.stringify(validated.value.tags),
+            session.username,
+            now,
+            now
+          )
+          .run();
+      }
+    }
+
+    await env.DB.prepare(
+      `INSERT INTO user_words (
+        id, user_id, common_word_id, word, part_of_speech, syllables, definition, definitions_json,
+        example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+        spelling_tip, tags_json, progress_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        id,
+        session.sub,
+        linkedCommonId,
+        validated.value.word,
+        validated.value.partOfSpeech,
+        validated.value.syllables,
+        validated.value.definition,
+        JSON.stringify(validated.value.definitions),
+        JSON.stringify(validated.value.exampleSentences),
+        JSON.stringify(validated.value.distractors),
+        JSON.stringify(validated.value.synonyms),
+        JSON.stringify(validated.value.antonyms),
+        validated.value.spellingTip,
+        JSON.stringify(validated.value.tags),
+        JSON.stringify(progress),
+        now,
+        now
+      )
+      .run();
+
+    const created = await env.DB.prepare('SELECT * FROM user_words WHERE id = ? AND user_id = ?')
+      .bind(id, session.sub)
+      .first<UserWordRow>();
+    return jsonResponse(
+      { word: created ? rowToUserWord(created) : null },
+      201,
+      origin,
+      allowedOrigins
+    );
+  }
+
+  const wordMatch = /^\/api\/words\/([^/]+)(\/progress)?$/.exec(pathname);
+  if (wordMatch) {
+    if (session.role === 'admin') {
+      return jsonResponse({ error: 'Admin manages words via /api/common-words.' }, 403, origin, allowedOrigins);
+    }
+    const idCheck = validateId(decodeURIComponent(wordMatch[1]));
+    if (!idCheck.ok) return jsonResponse({ error: idCheck.error }, 400, origin, allowedOrigins);
+    const id = idCheck.value;
+    const isProgress = Boolean(wordMatch[2]);
+
+    if (isProgress && request.method === 'PATCH') {
+      const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
+      if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
+      const body = parsed.data as { progress?: unknown; event?: { mode?: string; outcome?: string } };
+      const progCheck = validateProgress(body?.progress);
+      if (!progCheck.ok) return jsonResponse({ error: progCheck.error }, 400, origin, allowedOrigins);
+
+      const existingRow = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      if (!existingRow) return jsonResponse({ error: 'Word not found.' }, 404, origin, allowedOrigins);
+
+      if (session.readOnly) {
+        return jsonResponse(
+          {
+            previewOnly: true,
+            saved: false,
+            word: { ...rowToUserWord(existingRow), progress: progCheck.value },
+          },
+          200,
+          origin,
+          allowedOrigins
+        );
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE user_words SET progress_json = ?, updated_at = ? WHERE id = ? AND user_id = ?'
+      )
+        .bind(JSON.stringify(progCheck.value), now, id, session.sub)
+        .run();
+
+      if (
+        body.event &&
+        typeof body.event.mode === 'string' &&
+        typeof body.event.outcome === 'string' &&
+        VALID_MODES.has(body.event.mode) &&
+        VALID_OUTCOMES.has(body.event.outcome)
+      ) {
+        const evId = generateId('ev');
+        await env.DB.prepare(
+          `INSERT INTO practice_events (id, user_id, user_word_id, word, mode, outcome, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(evId, session.sub, id, existingRow.word, body.event.mode, body.event.outcome, now)
+          .run();
+      }
+
+      const updated = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      return jsonResponse(
+        { word: updated ? rowToUserWord(updated) : null },
+        200,
+        origin,
+        allowedOrigins
+      );
+    }
+
+    if (!isProgress && request.method === 'PUT') {
+      const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
+      if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
+      const validated = validateWordPayload(parsed.data);
+      if (!validated.ok) return jsonResponse({ error: validated.error }, 400, origin, allowedOrigins);
+
+      const existingRow = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      if (!existingRow) return jsonResponse({ error: 'Word not found.' }, 404, origin, allowedOrigins);
+
+      if (session.readOnly) {
+        return jsonResponse(
+          {
+            previewOnly: true,
+            saved: false,
+            word: { ...rowToUserWord(existingRow), ...validated.value },
+          },
+          200,
+          origin,
+          allowedOrigins
+        );
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        `UPDATE user_words SET
+          word = ?, part_of_speech = ?, syllables = ?, definition = ?, definitions_json = ?,
+          example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
+          antonyms_json = ?, spelling_tip = ?, tags_json = ?, updated_at = ?
+         WHERE id = ? AND user_id = ?`
+      )
+        .bind(
+          validated.value.word,
+          validated.value.partOfSpeech,
+          validated.value.syllables,
+          validated.value.definition,
+          JSON.stringify(validated.value.definitions),
+          JSON.stringify(validated.value.exampleSentences),
+          JSON.stringify(validated.value.distractors),
+          JSON.stringify(validated.value.synonyms),
+          JSON.stringify(validated.value.antonyms),
+          validated.value.spellingTip,
+          JSON.stringify(validated.value.tags),
+          now,
+          id,
+          session.sub
+        )
+        .run();
+      const updated = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      return jsonResponse(
+        { word: updated ? rowToUserWord(updated) : null },
+        200,
+        origin,
+        allowedOrigins
+      );
+    }
+
+    if (!isProgress && request.method === 'DELETE') {
+      if (session.readOnly) {
+        return jsonResponse({ previewOnly: true, saved: false, deleted: false }, 200, origin, allowedOrigins);
+      }
+      await env.DB.prepare('DELETE FROM user_words WHERE id = ? AND user_id = ?')
+        .bind(id, session.sub)
+        .run();
+      return jsonResponse({ deleted: true }, 200, origin, allowedOrigins);
+    }
+  }
+
+  return null;
+}

@@ -7,7 +7,7 @@
 ## 1. User Roles & Operating Modes
 
 ### Operating Modes
-1. **Shared Server Mode (Default in production)**: Connects to either the Cloudflare Worker (D1 + R2) or the local Node 22 server (SQLite + disk audio cache). Enables multi-user accounts, cross-device sync, the shared Common Word Database, Admin tools, and server-side Gemini API proxying.
+1. **Shared Server Mode (Default in production)**: Connects to the Cloudflare Worker (D1 SQLite + R2 audio cache). Enables multi-user accounts, cross-device sync, the shared Common Word Database, Admin tools, and server-side Gemini API proxying.
 2. **Browser-Only Mode (`local-browser`)**: Single-device fallback using browser `IndexedDB` + `localStorage` and an optional user-supplied Gemini API key. Skips sign-in.
 
 ### Roles (Shared Server Mode)

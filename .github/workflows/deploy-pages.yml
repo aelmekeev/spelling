@@ -30,8 +30,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install Worker dependencies
+        working-directory: worker
+        run: npm ci
+
       - name: Run tests
         run: npm test
+
+      - name: Typecheck Cloudflare Worker
+        working-directory: worker
+        run: npm run typecheck
 
       - name: Build production bundle
         env:

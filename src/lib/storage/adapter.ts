@@ -1,3 +1,4 @@
+import { computeUserStats } from '../../../shared/stats.ts';
 import {
   defaultWordProgress,
   validateWordPayload,
@@ -103,72 +104,7 @@ function appendLocalEvent(ev: PracticeEventRecord): void {
 }
 
 export function computeLocalStats(words: WordEntry[]): UserStats {
-  const events = loadLocalEvents();
-  const mastery = {
-    spelling: { new: 0, learning: 0, familiar: 0, mastered: 0 },
-    meaning: { new: 0, learning: 0, familiar: 0, mastered: 0 },
-  };
-  const trickyWords: UserStats['trickyWords'] = [];
-  const classify = (track: { attempts: number; box: number }) => {
-    if (track.attempts === 0) return 'new' as const;
-    if (track.box <= 1) return 'learning' as const;
-    if (track.box === 2) return 'familiar' as const;
-    return 'mastered' as const;
-  };
-  for (const w of words) {
-    mastery.spelling[classify(w.progress.spelling)] += 1;
-    mastery.meaning[classify(w.progress.meaning)] += 1;
-    if (
-      (w.progress.spelling.attempts > 0 && w.progress.spelling.box <= 1) ||
-      (w.progress.meaning.attempts > 0 && w.progress.meaning.box <= 1)
-    ) {
-      trickyWords.push({
-        id: w.id,
-        word: w.word,
-        spellingAttempts: w.progress.spelling.attempts,
-        spellingCorrect: w.progress.spelling.correct,
-        meaningAttempts: w.progress.meaning.attempts,
-        meaningCorrect: w.progress.meaning.correct,
-      });
-    }
-  }
-  const nowMs = Date.now();
-  const cutoff7d = nowMs - 7 * 24 * 60 * 60 * 1000;
-  const cutoff30d = nowMs - 30 * 24 * 60 * 60 * 1000;
-  let attempts7d = 0;
-  let attempts30d = 0;
-  const byMode: UserStats['byMode'] = {
-    spelling: { attempts: 0, confident: 0, hinted: 0, missed: 0 },
-    meaning: { attempts: 0, confident: 0, hinted: 0, missed: 0 },
-    explain: { attempts: 0, spotOn: 0, almost: 0, notQuite: 0 },
-  };
-  for (const ev of events) {
-    const ts = Date.parse(ev.createdAt);
-    if (!Number.isNaN(ts)) {
-      if (ts >= cutoff7d) attempts7d += 1;
-      if (ts >= cutoff30d) attempts30d += 1;
-    }
-    if (ev.mode === 'spelling' || ev.mode === 'meaning') {
-      byMode[ev.mode].attempts += 1;
-      if (ev.outcome === 'correct') byMode[ev.mode].confident += 1;
-      else if (ev.outcome === 'hinted') byMode[ev.mode].hinted += 1;
-      else byMode[ev.mode].missed += 1;
-    } else if (ev.mode === 'explain') {
-      byMode.explain.attempts += 1;
-      if (ev.outcome === 'spot_on') byMode.explain.spotOn += 1;
-      else if (ev.outcome === 'almost') byMode.explain.almost += 1;
-      else byMode.explain.notQuite += 1;
-    }
-  }
-  return {
-    totalWords: words.length,
-    mastery,
-    attempts7d,
-    attempts30d,
-    byMode,
-    trickyWords: trickyWords.slice(0, 12),
-    recentEvents: events.slice(0, 25),
-  };
+  return computeUserStats(words, loadLocalEvents());
 }
 
 export async function listWords(settings: AppSettings): Promise<WordEntry[]> {

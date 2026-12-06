@@ -1,0 +1,6 @@
+# Copy to worker/.dev.vars for local `wrangler dev` (NEVER commit .dev.vars)
+GEMINI_API_KEY=
+ADMIN_USERNAME=admin
+ADMIN_PIN=
+SESSION_SECRET=
+FAMILY_INVITE_CODE=
