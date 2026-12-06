@@ -34,35 +34,72 @@ Gives you automatic HTTPS (required by iPad Safari for the microphone in *Explai
 
 #### A. Deploy the Cloudflare Worker (Free Tier)
 
-```bash
-cd worker
-npm install
+1. **Install Worker dependencies**:
+   ```bash
+   cd worker
+   npm install
+   ```
 
-# 1. Create the D1 SQLite database and paste its database_id into worker/wrangler.toml
-npx wrangler d1 create wordbook-11plus
-npx wrangler d1 execute wordbook-11plus --remote --file=./schema.sql
+2. **Create the D1 SQLite database & paste its UUID into `worker/wrangler.toml`**:
+   ```bash
+   npx wrangler d1 create wordbook-11plus
+   ```
+   - Copy the returned `database_id` UUID (or run `npx wrangler d1 list` anytime to view it) and set `database_id = "<uuid>"` in [`worker/wrangler.toml`](./worker/wrangler.toml).
+   - **Only after updating `database_id`**, apply the schema (otherwise Wrangler fails with `Invalid uuid [code: 7400]`):
+     ```bash
+     npx wrangler d1 execute wordbook-11plus --remote --file=./schema.sql
+     ```
 
-# 2. Set your allowed frontend origin in worker/wrangler.toml (e.g. https://<user>.github.io)
-# 3. Store secrets securely (never committed to git)
-npx wrangler secret put GEMINI_API_KEY
-npx wrangler secret put ADMIN_USERNAME
-npx wrangler secret put ADMIN_PIN
-npx wrangler secret put SESSION_SECRET
-npx wrangler secret put FAMILY_INVITE_CODE   # optional, protects public signups
+3. **Enable R2 & create the shared TTS audio cache bucket** *(10 GB/month free, $0 egress)*:
+   - First time only: open the [Cloudflare Dashboard](https://dash.cloudflare.com/) → **R2 Object Storage** → enable the R2 plan (otherwise Wrangler returns `Please enable R2 through the Cloudflare Dashboard [code: 10042]`).
+   - Then create the bucket:
+     ```bash
+     npx wrangler r2 bucket create wordbook-11plus-audio
+     ```
+   - *(Optional)* If you prefer not to enable R2 yet, comment out the `[[r2_buckets]]` block in [`worker/wrangler.toml`](./worker/wrangler.toml) — each device still caches audio in its own IndexedDB.
 
-# 4. Deploy
-npx wrangler deploy
-```
+4. **Set `ALLOWED_ORIGINS` in [`worker/wrangler.toml`](./worker/wrangler.toml)**:
+   - Use **only `scheme://host`** (comma-separated, **never** include a subpath like `/spelling`, because browser `Origin` headers omit paths):
+     ```toml
+     ALLOWED_ORIGINS = "http://localhost:5173,https://<your-github-username>.github.io"
+     ```
 
-#### B. Host the Frontend on GitHub Pages
+5. **Store secrets securely via Wrangler** *(never committed to git)*:
+   - Generate a strong session signing secret first: `openssl rand -hex 32`
+   - On the very first secret command, Wrangler may ask *"There doesn't seem to be a Worker called `wordbook-11plus-worker`. Do you want to create a new Worker?"* — press **`Y`** (subsequent commands will not prompt again).
+   ```bash
+   npx wrangler secret put GEMINI_API_KEY
+   npx wrangler secret put ADMIN_USERNAME
+   npx wrangler secret put ADMIN_PIN
+   npx wrangler secret put SESSION_SECRET
+   npx wrangler secret put FAMILY_INVITE_CODE   # optional, recommended to protect public signups
+   ```
 
-```bash
-npm run build
-```
+6. **Deploy the Worker**:
+   ```bash
+   npx wrangler deploy
+   ```
+   Note the deployed URL (e.g. `https://wordbook-11plus-worker.<your-subdomain>.workers.dev`) for Step B below.
 
-Publish the `dist/` folder via GitHub Pages (the build uses relative paths `./`, so it works cleanly at `https://<user>.github.io/<repo>/`).
+#### B. Host the Frontend on GitHub Pages (Automated via GitHub Actions)
 
-Then open the app on each device → **Settings** → choose **Shared server**, paste your Worker URL, and sign in with your Admin credentials or create a student account (username + 5-digit PIN).
+A GitHub Actions workflow is included at [`.github/workflows/deploy-pages.yml`](./.github/workflows/deploy-pages.yml) that runs tests, builds `dist/`, and deploys automatically on every push to `main`:
+
+1. In your GitHub repo, go to **Settings → Pages → Build and deployment** and set **Source** to **GitHub Actions**.
+2. *(Recommended)* In **Settings → Secrets and variables → Actions → Variables**, add a repository variable:
+   - Name: `VITE_DEFAULT_SERVER_URL`
+   - Value: your deployed Worker URL (e.g. `https://wordbook-11plus-worker.<your-subdomain>.workers.dev`)
+
+   This makes every new device opening your GitHub Pages URL default directly to your Cloudflare Worker with zero manual setup.
+3. Push to `main` (or trigger **Deploy to GitHub Pages** manually from the **Actions** tab).
+
+Once live, open the URL on any device and sign in with your Admin credentials or create a student account (username + 5-digit PIN).
+
+#### Quick Troubleshooting
+- **`Invalid uuid [code: 7400]` on `d1 execute`**: Replace `REPLACE_WITH_YOUR_D1_DATABASE_ID` in `worker/wrangler.toml` with the UUID from `npx wrangler d1 list`.
+- **`Please enable R2 through the Cloudflare Dashboard [code: 10042]`**: Enable **R2 Object Storage** once in the Cloudflare Dashboard, or comment out `[[r2_buckets]]` in `worker/wrangler.toml`.
+- **`Gemini returned status 402` (Payment Required)**: The Google AI Studio project tied to `GEMINI_API_KEY` has `$0` prepaid credit or no active billing — verify the key belongs to the funded project in [Google AI Studio](https://ai.studio/projects).
+- **CORS `403 Origin not permitted`**: Confirm `ALLOWED_ORIGINS` in `worker/wrangler.toml` uses only `https://<username>.github.io` (without `/spelling`) and re-run `npx wrangler deploy`.
 
 ---
 
@@ -99,7 +136,7 @@ All Gemini API usage caps are configured strictly in config files (never editabl
   - `burstWindowMinutes` / `maxRequestsPerBurstWindow`: Short-term burst cap (default `20` calls per `10` min) to stop runaway loops.
   - `perDay`: Daily caps on `totalRequests` (`60`), `enrichRequests` (`25`), `ttsRequests` (`30`), `explainRequests` (`20`), and `estimatedTokens` (`120,000`).
   - `perMonth`: Monthly caps on `totalRequests` (`600`), `estimatedTokens` (`1,000,000`), and `estimatedCostUsd` (`$2.00`).
-- **Cached audio is free**: Replaying previously generated TTS clips (from IndexedDB or `data/audio-cache/`) never counts against your limits.
+- **Cached audio is free**: Replaying previously generated TTS clips (from browser IndexedDB, local server `data/audio-cache/`, or Cloudflare R2 `AUDIO_CACHE`) never counts against your Gemini limits.
 - **Persistence**: Local server persists counters in SQLite (`ai_usage` table); Cloudflare Worker persists counters in D1 (`ai_usage` table); browser-only mode persists counters in `localStorage`.
 - **Optional deployment overrides**:
   - Local server (`.env`): `AI_DISABLED`, `AI_MAX_DAILY_REQUESTS`, `AI_MAX_MONTHLY_REQUESTS`, `AI_MAX_MONTHLY_COST_USD`, `AI_RATE_LIMIT_PER_10M`.

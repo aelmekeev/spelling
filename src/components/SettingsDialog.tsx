@@ -4,6 +4,7 @@ import { idbClearAudioCache } from '../lib/storage/indexedDb.ts';
 import { remoteHealthCheck } from '../lib/storage/remoteApi.ts';
 import type {
   AppSettings,
+  AuthUser,
   BackendMode,
   KeyboardLayout,
   ThemeName,
@@ -14,12 +15,21 @@ import { ModalDialog } from './ModalDialog.tsx';
 interface SettingsDialogProps {
   open: boolean;
   settings: AppSettings;
+  authUser: AuthUser | null;
   onClose: () => void;
   onSave: (next: AppSettings) => void;
 }
 
-export function SettingsDialog({ open, settings, onClose, onSave }: SettingsDialogProps) {
+export function SettingsDialog({
+  open,
+  settings,
+  authUser,
+  onClose,
+  onSave,
+}: SettingsDialogProps) {
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const showAdminInfraSection =
+    !authUser || authUser.role === 'admin';
   const [testState, setTestState] = useState<{ kind: 'idle' | 'ok' | 'err'; msg: string }>({
     kind: 'idle',
     msg: '',
@@ -188,9 +198,10 @@ export function SettingsDialog({ open, settings, onClose, onSave }: SettingsDial
         </div>
       </div>
 
-      {/* Section 2: Storage & Gemini Connection */}
-      <div className="card-subtle" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <h2 style={{ margin: 0, fontSize: '1rem' }}>Storage, Sync &amp; Gemini AI</h2>
+      {/* Section 2: Storage & Gemini Connection (Admin / pre-login setup / standalone local-only mode) */}
+      {showAdminInfraSection ? (
+        <div className="card-subtle" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <h2 style={{ margin: 0, fontSize: '1rem' }}>Storage, Sync &amp; Gemini AI</h2>
 
         <div className="field-group">
           <label htmlFor="set-backend" className="field-label">
@@ -354,7 +365,8 @@ export function SettingsDialog({ open, settings, onClose, onSave }: SettingsDial
           </button>
           {cacheClearedMsg ? <span className="field-hint">{cacheClearedMsg}</span> : null}
         </div>
-      </div>
+        </div>
+      ) : null}
     </ModalDialog>
   );
 }

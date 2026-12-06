@@ -48,6 +48,7 @@ import { base64ToBytes, parsePcmRateFromMime, pcm16ToWav } from '../../shared/wa
 
 interface Env {
   DB: D1Database;
+  AUDIO_CACHE?: R2Bucket;
   GEMINI_API_KEY?: string;
   ADMIN_USERNAME?: string;
   ADMIN_PIN?: string;
@@ -248,6 +249,11 @@ function generateId(prefix: string): string {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
   return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 function safeParse<T>(raw: string, fallback: T): T {
@@ -631,6 +637,7 @@ export default {
           {
             ok: true,
             aiConfigured: Boolean(env.GEMINI_API_KEY?.trim()),
+            audioCacheEnabled: Boolean(env.AUDIO_CACHE),
             adminConfigured: Boolean(adminPin),
             inviteRequired: Boolean(inviteCode),
           },
@@ -1468,6 +1475,95 @@ export default {
 
       // AI Proxy Endpoints
       if (pathname.startsWith('/api/ai/') && request.method === 'POST') {
+        // Handle TTS first so R2 cache hits succeed immediately without consuming Gemini quota or requiring a Gemini call
+        if (pathname === '/api/ai/tts') {
+          const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
+          if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
+          const ttsCheck = validateTtsRequest(parsed.data);
+          if (!ttsCheck.ok) return jsonResponse({ error: ttsCheck.error }, 400, origin, allowedOrigins);
+
+          const ttsModel = (env.GEMINI_TTS_MODEL || DEFAULT_GEMINI_TTS_MODEL).replace(
+            /[^a-zA-Z0-9._-]/g,
+            ''
+          );
+          const cacheHash = await sha256Hex(
+            `v2:${ttsModel}:${ttsCheck.value.kind}:${ttsCheck.value.voice}:${ttsCheck.value.text.toLowerCase()}`
+          );
+          const cacheKey = `tts/${cacheHash}.wav`;
+
+          if (env.AUDIO_CACHE) {
+            const cached = await env.AUDIO_CACHE.get(cacheKey);
+            if (cached) {
+              const headers = securityHeaders(origin, allowedOrigins);
+              headers.set('Content-Type', cached.httpMetadata?.contentType || 'audio/wav');
+              headers.set('Cache-Control', 'private, max-age=86400');
+              headers.set('X-Audio-Cache', 'HIT');
+              return new Response(cached.body, { status: 200, headers });
+            }
+          }
+
+          const apiKey = (env.GEMINI_API_KEY ?? '').trim();
+          if (!apiKey) {
+            return jsonResponse(
+              { error: 'GEMINI_API_KEY is not configured on this Worker.' },
+              503,
+              origin,
+              allowedOrigins
+            );
+          }
+
+          const clientIp = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+          const withinLimit = await checkAiRateLimit(env, clientIp, limits);
+          if (!withinLimit) {
+            return jsonResponse(
+              {
+                error: `Short-term Gemini safety limit reached (${limits.maxRequestsPerBurstWindow} calls per ${limits.burstWindowMinutes} min). Please wait a few minutes.`,
+              },
+              429,
+              origin,
+              allowedOrigins
+            );
+          }
+
+          const budget = await checkWorkerAiBudget(env, limits, 'tts');
+          if (!budget.allowed) return jsonResponse({ error: budget.reason }, 429, origin, allowedOrigins);
+
+          const payload = buildTtsPayload(
+            ttsCheck.value.text,
+            ttsCheck.value.kind,
+            ttsCheck.value.voice
+          );
+          const raw = await callGemini(apiKey, ttsModel, payload);
+          await recordWorkerAiUsage(env, limits, 'tts', raw);
+          const audio = extractGeminiAudio(raw);
+          if (!audio) return jsonResponse({ error: 'AI did not return audio.' }, 502, origin, allowedOrigins);
+
+          const rawBytes = base64ToBytes(audio.dataBase64);
+          const isPcm =
+            audio.mimeType.toLowerCase().includes('pcm') ||
+            audio.mimeType.toLowerCase().includes('l16');
+          const outBytes = isPcm
+            ? pcm16ToWav(rawBytes, parsePcmRateFromMime(audio.mimeType), 1)
+            : rawBytes;
+          const outMime = isPcm ? 'audio/wav' : audio.mimeType;
+
+          if (env.AUDIO_CACHE) {
+            try {
+              await env.AUDIO_CACHE.put(cacheKey, outBytes.buffer as ArrayBuffer, {
+                httpMetadata: { contentType: outMime },
+              });
+            } catch {
+              // Cache write is best-effort; still return generated audio
+            }
+          }
+
+          const headers = securityHeaders(origin, allowedOrigins);
+          headers.set('Content-Type', outMime);
+          headers.set('Cache-Control', 'private, max-age=86400');
+          headers.set('X-Audio-Cache', env.AUDIO_CACHE ? 'MISS' : 'BYPASS');
+          return new Response(outBytes.buffer as ArrayBuffer, { status: 200, headers });
+        }
+
         const apiKey = (env.GEMINI_API_KEY ?? '').trim();
         if (!apiKey) {
           return jsonResponse(
@@ -1536,42 +1632,6 @@ export default {
           const validated = validateExplainResponse(JSON.parse(text));
           if (!validated.ok) return jsonResponse({ error: validated.error }, 502, origin, allowedOrigins);
           return jsonResponse(validated.value, 200, origin, allowedOrigins);
-        }
-
-        if (pathname === '/api/ai/tts') {
-          const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
-          if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
-          const ttsCheck = validateTtsRequest(parsed.data);
-          if (!ttsCheck.ok) return jsonResponse({ error: ttsCheck.error }, 400, origin, allowedOrigins);
-
-          const budget = await checkWorkerAiBudget(env, limits, 'tts');
-          if (!budget.allowed) return jsonResponse({ error: budget.reason }, 429, origin, allowedOrigins);
-
-          const payload = buildTtsPayload(
-            ttsCheck.value.text,
-            ttsCheck.value.kind,
-            ttsCheck.value.voice
-          );
-          const raw = await callGemini(
-            apiKey,
-            env.GEMINI_TTS_MODEL || DEFAULT_GEMINI_TTS_MODEL,
-            payload
-          );
-          await recordWorkerAiUsage(env, limits, 'tts', raw);
-          const audio = extractGeminiAudio(raw);
-          if (!audio) return jsonResponse({ error: 'AI did not return audio.' }, 502, origin, allowedOrigins);
-
-          const rawBytes = base64ToBytes(audio.dataBase64);
-          const isPcm =
-            audio.mimeType.toLowerCase().includes('pcm') ||
-            audio.mimeType.toLowerCase().includes('l16');
-          const outBytes = isPcm
-            ? pcm16ToWav(rawBytes, parsePcmRateFromMime(audio.mimeType), 1)
-            : rawBytes;
-          const headers = securityHeaders(origin, allowedOrigins);
-          headers.set('Content-Type', isPcm ? 'audio/wav' : audio.mimeType);
-          headers.set('Cache-Control', 'private, max-age=86400');
-          return new Response(outBytes.buffer as ArrayBuffer, { status: 200, headers });
         }
       }
 

@@ -146,10 +146,15 @@ export interface SessionResultItem {
   detail?: string;
 }
 
+const DEFAULT_SERVER_URL =
+  typeof import.meta !== 'undefined' && typeof import.meta.env?.VITE_DEFAULT_SERVER_URL === 'string'
+    ? import.meta.env.VITE_DEFAULT_SERVER_URL.trim()
+    : '';
+
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'paper',
-  backendMode: 'local-browser',
-  serverUrl: '',
+  backendMode: DEFAULT_SERVER_URL ? 'remote-server' : 'local-browser',
+  serverUrl: DEFAULT_SERVER_URL,
   serverPasscode: '',
   geminiApiKey: '',
   geminiModel: 'gemini-3.5-flash-lite',

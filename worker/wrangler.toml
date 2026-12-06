@@ -5,7 +5,7 @@ compatibility_date = "2025-03-01"
 # Set ALLOWED_ORIGINS to your GitHub Pages origin (comma-separated if multiple).
 # Example: "https://yourusername.github.io,http://localhost:5173"
 [vars]
-ALLOWED_ORIGINS = "http://localhost:5173"
+ALLOWED_ORIGINS = "http://localhost:5173,https://aelmekeev.github.io"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 
@@ -25,7 +25,15 @@ AI_MAX_MONTHLY_COST_USD = "2.0"
 [[d1_databases]]
 binding = "DB"
 database_name = "wordbook-11plus"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "f6426d86-7ed2-45ae-83b7-23c309d1326c"
+
+# Shared server-side TTS audio cache in Cloudflare R2 (10 GB/month free, zero egress).
+# Create once with:
+#   npx wrangler r2 bucket create wordbook-11plus-audio
+# (If you prefer not to enable R2 yet, simply comment out the 3 lines below — devices still cache audio in IndexedDB.)
+[[r2_buckets]]
+binding = "AUDIO_CACHE"
+bucket_name = "wordbook-11plus-audio"
 
 # Store sensitive secrets via Wrangler (NEVER put them in this file):
 #   npx wrangler secret put GEMINI_API_KEY

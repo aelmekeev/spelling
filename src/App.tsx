@@ -566,6 +566,7 @@ export function App() {
       <SettingsDialog
         open={settingsOpen}
         settings={settings}
+        authUser={authUser}
         onClose={() => setSettingsOpen(false)}
         onSave={handleSaveSettings}
       />
