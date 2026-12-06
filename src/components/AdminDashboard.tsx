@@ -20,6 +20,7 @@ import type {
   CommonWordEntry,
   UserStats,
 } from '../types/word.ts';
+import { AdminBulkAddDialog } from './AdminBulkAddDialog.tsx';
 import { ModalDialog } from './ModalDialog.tsx';
 import { StatsView } from './StatsView.tsx';
 import { WordEditorDialog } from './WordEditorDialog.tsx';
@@ -57,9 +58,11 @@ export function AdminDashboard({
   // Common words state
   const [search, setSearch] = useState('');
   const [flaggedOnly, setFlaggedOnly] = useState(false);
+  const [commonTagFilter, setCommonTagFilter] = useState('__all__');
   const [quickWord, setQuickWord] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [editingCommon, setEditingCommon] = useState<CommonWordEntry | null>(null);
   const [deleteCommonTarget, setDeleteCommonTarget] = useState<CommonWordEntry | null>(null);
 
@@ -94,18 +97,36 @@ export function AdminDashboard({
     [commonWords]
   );
 
+  const commonTags = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const w of commonWords) {
+      for (const t of w.tags ?? []) {
+        const key = t.toLowerCase();
+        if (!map.has(key)) map.set(key, t);
+      }
+    }
+    return [...map.values()].sort((a, b) => a.localeCompare(b));
+  }, [commonWords]);
+
   const filteredCommon = useMemo(() => {
     const q = search.trim().toLowerCase();
     return commonWords.filter((w) => {
       if (flaggedOnly && !w.flagged) return false;
+      if (
+        commonTagFilter !== '__all__' &&
+        !(w.tags ?? []).some((t) => t.toLowerCase() === commonTagFilter.toLowerCase())
+      ) {
+        return false;
+      }
       if (!q) return true;
       return (
         w.word.toLowerCase().includes(q) ||
         w.definition.toLowerCase().includes(q) ||
-        w.flagReason.toLowerCase().includes(q)
+        w.flagReason.toLowerCase().includes(q) ||
+        (w.tags ?? []).some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [commonWords, search, flaggedOnly]);
+  }, [commonWords, search, flaggedOnly, commonTagFilter]);
 
   const handleOpenStats = async (u: AdminUserSummary) => {
     setError(null);
@@ -381,16 +402,25 @@ export function AdminDashboard({
                 and curate definitions here.
               </p>
             </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                setEditingCommon(null);
-                setEditorOpen(true);
-              }}
-            >
-              + Add common word
-            </button>
+            <div className="toolbar-group">
+              <button
+                type="button"
+                className="btn btn-soft"
+                onClick={() => setBulkOpen(true)}
+              >
+                Bulk add words
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setEditingCommon(null);
+                  setEditorOpen(true);
+                }}
+              >
+                + Add common word
+              </button>
+            </div>
           </div>
 
           <form className="card" onSubmit={(e) => void handleQuickAddCommon(e)}>
@@ -448,6 +478,27 @@ export function AdminDashboard({
               >
                 Flagged ({flaggedCount})
               </button>
+              {commonTags.length > 0 ? (
+                <>
+                  <label htmlFor="admin-common-tag-filter" className="visually-hidden">
+                    Filter common words by tag
+                  </label>
+                  <select
+                    id="admin-common-tag-filter"
+                    className="select-input"
+                    style={{ width: 'auto' }}
+                    value={commonTagFilter}
+                    onChange={(e) => setCommonTagFilter(e.target.value)}
+                  >
+                    <option value="__all__">All tags</option>
+                    {commonTags.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : null}
             </div>
           </div>
 
@@ -491,6 +542,11 @@ export function AdminDashboard({
                       )}
                       {w.flagged ? <span className="badge badge-learning">Flagged</span> : null}
                       <span className="badge">{w.distractors.length} distractors</span>
+                      {(w.tags ?? []).map((t) => (
+                        <span key={t} className="badge badge-familiar">
+                          {t}
+                        </span>
+                      ))}
                     </div>
                   </div>
                   <div className="word-row-actions">
@@ -533,7 +589,7 @@ export function AdminDashboard({
           editingCommon
             ? {
                 ...editingCommon,
-                tags: [],
+                tags: editingCommon.tags ?? [],
                 progress: {
                   spelling: { box: 0, streak: 0, attempts: 0, correct: 0, nextReviewAt: editingCommon.createdAt },
                   meaning: { box: 0, streak: 0, attempts: 0, correct: 0, nextReviewAt: editingCommon.createdAt },
@@ -550,6 +606,22 @@ export function AdminDashboard({
         }}
         onSave={async (input) => {
           await handleSaveCommon(input, editingCommon?.id);
+        }}
+      />
+
+      <AdminBulkAddDialog
+        open={bulkOpen}
+        existingWords={commonWords}
+        settings={settings}
+        onClose={() => setBulkOpen(false)}
+        onWordUpserted={(saved) => {
+          setCommonWords((prev) => {
+            const idx = prev.findIndex((w) => w.id === saved.id);
+            if (idx === -1) return [saved, ...prev];
+            const next = [...prev];
+            next[idx] = saved;
+            return next;
+          });
         }}
       />
 

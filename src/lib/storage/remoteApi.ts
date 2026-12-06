@@ -9,6 +9,7 @@ import type {
 import type {
   AdminUserSummary,
   AuthUser,
+  CommonTagSummary,
   CommonWordEntry,
   UserStats,
   WordEntry,
@@ -144,6 +145,58 @@ export async function remoteLookupCommonWord(
   );
   const data = (await res.json()) as { match: CommonWordEntry | null };
   return data.match ?? null;
+}
+
+export async function remoteListCommonTags(
+  config: RemoteClientConfig
+): Promise<CommonTagSummary[]> {
+  const res = await remoteFetch(config, '/api/common-words/tags', { method: 'GET' }, 10000);
+  const data = (await res.json()) as { tags: CommonTagSummary[] };
+  return Array.isArray(data.tags) ? data.tags : [];
+}
+
+export async function remoteListCommonWordsByTag(
+  config: RemoteClientConfig,
+  tag: string
+): Promise<CommonWordEntry[]> {
+  const res = await remoteFetch(
+    config,
+    `/api/common-words/by-tag?tag=${encodeURIComponent(tag)}`,
+    { method: 'GET' },
+    10000
+  );
+  const data = (await res.json()) as { words: CommonWordEntry[] };
+  return Array.isArray(data.words) ? data.words : [];
+}
+
+export async function remoteBulkAddWordsByTag(
+  config: RemoteClientConfig,
+  tag: string
+): Promise<{
+  addedCount: number;
+  taggedExistingCount: number;
+  skippedCount: number;
+  words: WordEntry[];
+  updatedWords: WordEntry[];
+  previewOnly?: boolean;
+}> {
+  const res = await remoteFetch(
+    config,
+    '/api/words/bulk-from-tag',
+    {
+      method: 'POST',
+      body: JSON.stringify({ tag }),
+    },
+    20000
+  );
+  return (await res.json()) as {
+    addedCount: number;
+    taggedExistingCount: number;
+    skippedCount: number;
+    words: WordEntry[];
+    updatedWords: WordEntry[];
+    previewOnly?: boolean;
+  };
 }
 
 export async function remoteFlagCommonWord(

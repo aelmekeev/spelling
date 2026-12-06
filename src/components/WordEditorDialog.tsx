@@ -98,7 +98,7 @@ export function WordEditorDialog({
       setTagsText(editingWord.tags.join(', '));
     } else if (prepopulatedCommon) {
       applyCommonMatch(prepopulatedCommon);
-      setTagsText('');
+      setTagsText((prepopulatedCommon.tags ?? []).join(', '));
     } else {
       setMatchedCommon(null);
       setWord('');
@@ -199,7 +199,7 @@ export function WordEditorDialog({
       synonyms: splitCommas(synonymsText),
       antonyms: splitCommas(antonymsText),
       spellingTip,
-      tags: commonMode ? [] : splitCommas(tagsText),
+      tags: splitCommas(tagsText),
     };
 
     const checked = validateWordPayload(candidate);
@@ -523,21 +523,19 @@ export function WordEditorDialog({
         </div>
       </div>
 
-      {!commonMode ? (
-        <div className="field-group">
-          <label htmlFor="ed-tags" className="field-label">
-            Tags / Lists (comma-separated)
-          </label>
-          <input
-            id="ed-tags"
-            type="text"
-            className="text-input"
-            value={tagsText}
-            onChange={(e) => setTagsText(e.target.value)}
-            placeholder="e.g. Week 5, From Book, Silent Letters"
-          />
-        </div>
-      ) : null}
+      <div className="field-group">
+        <label htmlFor="ed-tags" className="field-label">
+          Tags / Lists (comma-separated)
+        </label>
+        <input
+          id="ed-tags"
+          type="text"
+          className="text-input"
+          value={tagsText}
+          onChange={(e) => setTagsText(e.target.value)}
+          placeholder="e.g. Week 5, From Book, Silent Letters"
+        />
+      </div>
     </ModalDialog>
   );
 }

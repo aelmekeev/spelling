@@ -4,6 +4,7 @@ import { speakText } from '../lib/audio.ts';
 import { getTrackMasteryLabel } from '../lib/spacedRepetition.ts';
 import { enrichWordWithAi, isAiAvailable, lookupCommonWord } from '../lib/storage/adapter.ts';
 import type { AppSettings, CommonWordEntry, WordEntry } from '../types/word.ts';
+import { AddByTagDialog } from './AddByTagDialog.tsx';
 import { ModalDialog } from './ModalDialog.tsx';
 
 interface WordLibraryProps {
@@ -11,6 +12,13 @@ interface WordLibraryProps {
   settings: AppSettings;
   onAddWordClick: () => void;
   onReviewCommonWord: (match: CommonWordEntry) => void;
+  onBulkAddedByTag: (
+    added: WordEntry[],
+    updated: WordEntry[],
+    tag: string,
+    skippedCount: number,
+    previewOnly?: boolean
+  ) => void;
   onQuickSaveWord: (input: Parameters<typeof validateWordPayload>[0]) => Promise<void>;
   onEditWord: (word: WordEntry) => void;
   onDeleteWord: (id: string) => Promise<void>;
@@ -23,6 +31,7 @@ export function WordLibrary({
   settings,
   onAddWordClick,
   onReviewCommonWord,
+  onBulkAddedByTag,
   onQuickSaveWord,
   onEditWord,
   onDeleteWord,
@@ -35,6 +44,7 @@ export function WordLibrary({
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('__all__');
   const [deleteTarget, setDeleteTarget] = useState<WordEntry | null>(null);
+  const [addByTagOpen, setAddByTagOpen] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -190,6 +200,15 @@ export function WordLibrary({
           </p>
         </div>
         <div className="toolbar-group">
+          {settings.backendMode === 'remote-server' ? (
+            <button
+              type="button"
+              className="btn btn-soft"
+              onClick={() => setAddByTagOpen(true)}
+            >
+              Add by tag
+            </button>
+          ) : null}
           <button type="button" className="btn btn-primary" onClick={onAddWordClick}>
             + Add &amp; customise
           </button>
@@ -378,6 +397,30 @@ export function WordLibrary({
           })}
         </ul>
       )}
+
+      <AddByTagDialog
+        open={addByTagOpen}
+        existingWords={words}
+        settings={settings}
+        onClose={() => setAddByTagOpen(false)}
+        onWordsAdded={(added, updated, tag, skippedCount, previewOnly) => {
+          onBulkAddedByTag(added, updated, tag, skippedCount, previewOnly);
+          const parts: string[] = [];
+          if (added.length > 0) {
+            parts.push(`added ${added.length} new word${added.length === 1 ? '' : 's'}`);
+          }
+          if (updated.length > 0) {
+            parts.push(
+              `added tag “${tag}” to ${updated.length} existing word${updated.length === 1 ? '' : 's'}`
+            );
+          }
+          if (skippedCount > 0) {
+            parts.push(`${skippedCount} already tagged`);
+          }
+          const summary = parts.length > 0 ? parts.join(', ') : `all words from “${tag}” already in your list`;
+          setImportStatus(previewOnly ? `Preview only (not saved): ${summary}.` : `Updated from “${tag}”: ${summary}.`);
+        }}
+      />
 
       <ModalDialog
         open={deleteTarget !== null}

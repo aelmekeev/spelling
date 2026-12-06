@@ -31,6 +31,7 @@ export function openWordbookDb(dbPath) {
       synonyms_json TEXT NOT NULL DEFAULT '[]',
       antonyms_json TEXT NOT NULL DEFAULT '[]',
       spelling_tip TEXT NOT NULL DEFAULT '',
+      tags_json TEXT NOT NULL DEFAULT '[]',
       curated_by_admin INTEGER NOT NULL DEFAULT 0,
       created_by TEXT NOT NULL DEFAULT 'admin',
       flagged INTEGER NOT NULL DEFAULT 0,
@@ -96,8 +97,16 @@ export function openWordbookDb(dbPath) {
     );
   `);
 
+  ensureCommonWordsTagsColumn(db);
   migrateLegacyWordsToCommon(db);
   return db;
+}
+
+function ensureCommonWordsTagsColumn(db) {
+  const cols = db.prepare('PRAGMA table_info(common_words)').all();
+  if (!cols.some((c) => c.name === 'tags_json')) {
+    db.exec("ALTER TABLE common_words ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';");
+  }
 }
 
 function migrateLegacyWordsToCommon(db) {
@@ -111,9 +120,9 @@ function migrateLegacyWordsToCommon(db) {
     INSERT OR IGNORE INTO common_words (
       id, word, word_lower, part_of_speech, syllables, definition,
       example_sentences_json, distractors_json, synonyms_json, antonyms_json,
-      spelling_tip, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+      spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
       flagged_at, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'admin', 0, '', '', NULL, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'admin', 0, '', '', NULL, ?, ?)
   `);
   for (const r of rows) {
     insert.run(
@@ -128,6 +137,7 @@ function migrateLegacyWordsToCommon(db) {
       r.synonyms_json,
       r.antonyms_json,
       r.spelling_tip,
+      r.tags_json || '[]',
       r.created_at,
       r.updated_at
     );
@@ -180,6 +190,7 @@ export function rowToCommonWord(row) {
     synonyms: safeParse(row.synonyms_json, []),
     antonyms: safeParse(row.antonyms_json, []),
     spellingTip: row.spelling_tip,
+    tags: safeParse(row.tags_json, []),
     curatedByAdmin: Boolean(row.curated_by_admin),
     createdBy: row.created_by,
     flagged: Boolean(row.flagged),

@@ -85,7 +85,9 @@ export async function directGeminiEnrich(
   }
   const validated = validateEnrichmentResponse(parsed, word);
   if (!validated.ok) {
-    throw new Error(validated.error);
+    const err = new Error(validated.error) as Error & { status?: number };
+    if (validated.invalidWord) err.status = 422;
+    throw err;
   }
   return validated.value;
 }

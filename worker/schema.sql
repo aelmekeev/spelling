@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS common_words (
   synonyms_json TEXT NOT NULL DEFAULT '[]',
   antonyms_json TEXT NOT NULL DEFAULT '[]',
   spelling_tip TEXT NOT NULL DEFAULT '',
+  tags_json TEXT NOT NULL DEFAULT '[]',
   curated_by_admin INTEGER NOT NULL DEFAULT 0,
   created_by TEXT NOT NULL DEFAULT 'admin',
   flagged INTEGER NOT NULL DEFAULT 0,

@@ -389,19 +389,52 @@ export function validateExplainRequest(raw: unknown): ValidationResult<{
   };
 }
 
+export type EnrichmentValidationResult =
+  | { ok: true; value: ValidatedEnrichment }
+  | { ok: false; error: string; invalidWord?: boolean; suggestedCorrection?: string };
+
+const NONSENSE_DEF_PATTERN =
+  /\b(nonsense (term|word)|random keystrokes|keyboard mash|gibberish|not a real (english )?word|made-up word|meaningless string)\b/i;
+
 export function validateEnrichmentResponse(
   raw: unknown,
   fallbackWord: string
-): ValidationResult<ValidatedEnrichment> {
+): EnrichmentValidationResult {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, error: 'AI returned an unexpected format.' };
   }
   const obj = raw as Record<string, unknown>;
+  const suggested =
+    typeof obj.suggestedCorrection === 'string'
+      ? sanitizePlainText(obj.suggestedCorrection, LIMITS.maxWordLength)
+      : '';
+
+  if (obj.isValidWord === false) {
+    const customReason = sanitizePlainText(obj.invalidReason ?? '', 180);
+    const suggestionHint =
+      suggested && suggested.toLowerCase() !== fallbackWord.toLowerCase()
+        ? ` Did you mean “${suggested}”?`
+        : '';
+    return {
+      ok: false,
+      invalidWord: true,
+      suggestedCorrection: suggested || undefined,
+      error: customReason
+        ? `${customReason}${suggestionHint}`
+        : `“${fallbackWord}” is not a recognised English word.${suggestionHint}`,
+    };
+  }
+
   const candidateWord = validateWordText(obj.word);
   const word = candidateWord.ok ? candidateWord.value : fallbackWord;
   const definition = sanitizePlainText(obj.definition, LIMITS.maxDefinitionLength);
-  if (!definition) {
-    return { ok: false, error: 'AI did not return a valid definition.' };
+  if (!definition || NONSENSE_DEF_PATTERN.test(definition)) {
+    return {
+      ok: false,
+      invalidWord: true,
+      suggestedCorrection: suggested || undefined,
+      error: `“${fallbackWord}” does not appear to be a real English word and was not added.`,
+    };
   }
   const exampleSentences = sanitizeStringList(
     obj.exampleSentences,

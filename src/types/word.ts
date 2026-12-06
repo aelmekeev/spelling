@@ -58,6 +58,7 @@ export interface CommonWordEntry {
   synonyms: string[];
   antonyms: string[];
   spellingTip: string;
+  tags: string[];
   curatedByAdmin: boolean;
   createdBy: string;
   flagged: boolean;
@@ -98,6 +99,12 @@ export interface UserStats {
     meaningCorrect: number;
   }>;
   recentEvents: PracticeEventRecord[];
+}
+
+export interface CommonTagSummary {
+  tag: string;
+  totalCount: number;
+  alreadyInUserList: number;
 }
 
 export interface AdminUserSummary {

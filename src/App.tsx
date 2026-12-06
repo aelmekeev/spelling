@@ -505,6 +505,22 @@ export function App() {
               setPrepopulatedCommon(match);
               setEditorOpen(true);
             }}
+            onBulkAddedByTag={(added, updated, tag, _skipped, previewOnly) => {
+              if (added.length > 0 || updated.length > 0) {
+                setWords((prev) => {
+                  const updatedById = new Map(updated.map((w) => [w.id, w]));
+                  const merged = prev.map((w) => updatedById.get(w.id) ?? w);
+                  const existingIds = new Set(merged.map((w) => w.id));
+                  const fresh = added.filter((w) => !existingIds.has(w.id));
+                  return [...fresh, ...merged];
+                });
+              }
+              setLiveStatus(
+                previewOnly
+                  ? `Preview only: ${added.length} added and ${updated.length} tagged from ${tag} (not saved).`
+                  : `Added ${added.length} words and tagged ${updated.length} existing words from ${tag}.`
+              );
+            }}
             onQuickSaveWord={async (input) => {
               await handleSaveWord(input as ValidatedWordInput);
             }}

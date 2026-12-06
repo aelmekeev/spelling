@@ -96,6 +96,7 @@ interface CommonWordRow {
   synonyms_json: string;
   antonyms_json: string;
   spelling_tip: string;
+  tags_json?: string;
   curated_by_admin: number;
   created_by: string;
   flagged: number;
@@ -296,6 +297,7 @@ function rowToCommonWord(row: CommonWordRow) {
     synonyms: safeParse<string[]>(row.synonyms_json, []),
     antonyms: safeParse<string[]>(row.antonyms_json, []),
     spellingTip: row.spelling_tip,
+    tags: safeParse<string[]>(row.tags_json ?? '[]', []),
     curatedByAdmin: Boolean(row.curated_by_admin),
     createdBy: row.created_by,
     flagged: Boolean(row.flagged),
@@ -842,6 +844,69 @@ export default {
         return jsonResponse({ match: row ? rowToCommonWord(row) : null }, 200, origin, allowedOrigins);
       }
 
+      // List tags available in the common word database
+      if (pathname === '/api/common-words/tags' && request.method === 'GET') {
+        const allCommon = await env.DB.prepare(
+          'SELECT word_lower, tags_json FROM common_words'
+        ).all<{ word_lower: string; tags_json: string }>();
+
+        const userWordSet = new Set<string>();
+        if (session.role !== 'admin') {
+          const uRes = await env.DB.prepare('SELECT word FROM user_words WHERE user_id = ?')
+            .bind(session.sub)
+            .all<{ word: string }>();
+          for (const u of uRes.results ?? []) {
+            userWordSet.add(u.word.trim().toLowerCase());
+          }
+        }
+
+        const tagMap = new Map<string, { tag: string; words: Set<string>; already: Set<string> }>();
+        for (const row of allCommon.results ?? []) {
+          const tags = safeParse<string[]>(row.tags_json ?? '[]', []);
+          for (const rawTag of tags) {
+            const clean = sanitizePlainText(rawTag, 32);
+            if (!clean) continue;
+            const key = clean.toLowerCase();
+            if (!tagMap.has(key)) {
+              tagMap.set(key, { tag: clean, words: new Set(), already: new Set() });
+            }
+            const bucket = tagMap.get(key)!;
+            bucket.words.add(row.word_lower);
+            if (userWordSet.has(row.word_lower)) {
+              bucket.already.add(row.word_lower);
+            }
+          }
+        }
+
+        const tags = [...tagMap.values()]
+          .map((b) => ({
+            tag: b.tag,
+            totalCount: b.words.size,
+            alreadyInUserList: b.already.size,
+          }))
+          .sort((a, b) => a.tag.localeCompare(b.tag));
+        return jsonResponse({ tags }, 200, origin, allowedOrigins);
+      }
+
+      // Preview common words for a tag
+      if (pathname === '/api/common-words/by-tag' && request.method === 'GET') {
+        const tagQuery = sanitizePlainText(url.searchParams.get('tag') ?? '', 32).toLowerCase();
+        if (!tagQuery) return jsonResponse({ words: [] }, 200, origin, allowedOrigins);
+        const res = await env.DB.prepare(
+          'SELECT * FROM common_words ORDER BY curated_by_admin DESC, flagged ASC, word_lower ASC LIMIT 2000'
+        ).all<CommonWordRow>();
+        const seen = new Set<string>();
+        const matched: ReturnType<typeof rowToCommonWord>[] = [];
+        for (const r of res.results ?? []) {
+          const cw = rowToCommonWord(r);
+          if (!cw.tags.some((t) => t.toLowerCase() === tagQuery)) continue;
+          if (seen.has(r.word_lower)) continue;
+          seen.add(r.word_lower);
+          matched.push(cw);
+        }
+        return jsonResponse({ words: matched }, 200, origin, allowedOrigins);
+      }
+
       // Flag a common word for Admin attention
       const flagMatch = /^\/api\/common-words\/([^/]+)\/flag$/.exec(pathname);
       if (flagMatch && request.method === 'POST') {
@@ -893,9 +958,9 @@ export default {
           `INSERT INTO common_words (
             id, word, word_lower, part_of_speech, syllables, definition,
             example_sentences_json, distractors_json, synonyms_json, antonyms_json,
-            spelling_tip, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+            spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
             flagged_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
         )
           .bind(
             id,
@@ -909,6 +974,7 @@ export default {
             JSON.stringify(validated.value.synonyms),
             JSON.stringify(validated.value.antonyms),
             validated.value.spellingTip,
+            JSON.stringify(validated.value.tags),
             session.username,
             now,
             now
@@ -937,7 +1003,7 @@ export default {
             `UPDATE common_words SET
               word = ?, word_lower = ?, part_of_speech = ?, syllables = ?, definition = ?,
               example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
-              antonyms_json = ?, spelling_tip = ?, curated_by_admin = 1,
+              antonyms_json = ?, spelling_tip = ?, tags_json = ?, curated_by_admin = 1,
               flagged = 0, flag_reason = '', flagged_by = '', flagged_at = NULL, updated_at = ?
              WHERE id = ?`
           )
@@ -952,6 +1018,7 @@ export default {
               JSON.stringify(validated.value.synonyms),
               JSON.stringify(validated.value.antonyms),
               validated.value.spellingTip,
+              JSON.stringify(validated.value.tags),
               now,
               id
             )
@@ -1192,6 +1259,179 @@ export default {
         );
       }
 
+      // Bulk-add all common words with a tag into the user's notebook
+      if (pathname === '/api/words/bulk-from-tag' && request.method === 'POST') {
+        if (session.role === 'admin') {
+          return jsonResponse({ error: 'Admin manages words via /api/common-words.' }, 403, origin, allowedOrigins);
+        }
+        const parsed = await readBoundedJson(request, 16 * 1024);
+        if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
+        const tag = sanitizePlainText((parsed.data as { tag?: unknown })?.tag ?? '', 32);
+        if (!tag) return jsonResponse({ error: 'Please choose a tag.' }, 400, origin, allowedOrigins);
+        const tagLower = tag.toLowerCase();
+
+        const [commonRes, existingRes] = await Promise.all([
+          env.DB.prepare(
+            'SELECT * FROM common_words ORDER BY curated_by_admin DESC, flagged ASC, updated_at DESC LIMIT 2000'
+          ).all<CommonWordRow>(),
+          env.DB.prepare('SELECT * FROM user_words WHERE user_id = ?')
+            .bind(session.sub)
+            .all<UserWordRow>(),
+        ]);
+
+        const existingByLower = new Map<string, ReturnType<typeof rowToUserWord>>();
+        for (const r of existingRes.results ?? []) {
+          existingByLower.set(r.word.trim().toLowerCase(), rowToUserWord(r));
+        }
+
+        const seenCommon = new Set<string>();
+        const toAdd: ReturnType<typeof rowToCommonWord>[] = [];
+        const toTagExisting: ReturnType<typeof rowToUserWord>[] = [];
+        let skippedCount = 0;
+
+        for (const r of commonRes.results ?? []) {
+          const cw = rowToCommonWord(r);
+          if (!cw.tags.some((t) => t.toLowerCase() === tagLower)) continue;
+          if (seenCommon.has(r.word_lower)) continue;
+          seenCommon.add(r.word_lower);
+
+          const owned = existingByLower.get(r.word_lower);
+          if (owned) {
+            const hasTag = owned.tags.some((t) => t.toLowerCase() === tagLower);
+            if (!hasTag && owned.tags.length < 8) {
+              toTagExisting.push(owned);
+            } else {
+              skippedCount += 1;
+            }
+            continue;
+          }
+          toAdd.push(cw);
+        }
+
+        const now = new Date().toISOString();
+        const progress = defaultWordProgress(now);
+
+        if (session.readOnly) {
+          const simulated = toAdd.map((cw) => ({
+            id: generateId('w'),
+            commonWordId: cw.id,
+            word: cw.word,
+            partOfSpeech: cw.partOfSpeech,
+            syllables: cw.syllables,
+            definition: cw.definition,
+            exampleSentences: cw.exampleSentences,
+            distractors: cw.distractors,
+            synonyms: cw.synonyms,
+            antonyms: cw.antonyms,
+            spellingTip: cw.spellingTip,
+            tags: cw.tags.some((t) => t.toLowerCase() === tagLower) ? cw.tags : [...cw.tags, tag],
+            progress,
+            createdAt: now,
+            updatedAt: now,
+          }));
+          const simulatedUpdated = toTagExisting.map((owned) => ({
+            ...owned,
+            tags: [...owned.tags, tag],
+            updatedAt: now,
+          }));
+          return jsonResponse(
+            {
+              previewOnly: true,
+              saved: false,
+              addedCount: simulated.length,
+              taggedExistingCount: simulatedUpdated.length,
+              skippedCount,
+              words: simulated,
+              updatedWords: simulatedUpdated,
+            },
+            200,
+            origin,
+            allowedOrigins
+          );
+        }
+
+        const statements: D1PreparedStatement[] = [];
+        const inserted: ReturnType<typeof rowToUserWord>[] = [];
+        const updatedWords: ReturnType<typeof rowToUserWord>[] = [];
+        const insertSql = `INSERT INTO user_words (
+          id, user_id, common_word_id, word, part_of_speech, syllables, definition,
+          example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+          spelling_tip, tags_json, progress_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        const updateTagsSql =
+          'UPDATE user_words SET tags_json = ?, updated_at = ? WHERE id = ? AND user_id = ?';
+
+        for (const cw of toAdd) {
+          const id = generateId('w');
+          const finalTags = cw.tags.some((t) => t.toLowerCase() === tagLower)
+            ? cw.tags
+            : [...cw.tags, tag];
+          statements.push(
+            env.DB.prepare(insertSql).bind(
+              id,
+              session.sub,
+              cw.id,
+              cw.word,
+              cw.partOfSpeech,
+              cw.syllables,
+              cw.definition,
+              JSON.stringify(cw.exampleSentences),
+              JSON.stringify(cw.distractors),
+              JSON.stringify(cw.synonyms),
+              JSON.stringify(cw.antonyms),
+              cw.spellingTip,
+              JSON.stringify(finalTags),
+              JSON.stringify(progress),
+              now,
+              now
+            )
+          );
+          inserted.push({
+            id,
+            commonWordId: cw.id,
+            word: cw.word,
+            partOfSpeech: cw.partOfSpeech,
+            syllables: cw.syllables,
+            definition: cw.definition,
+            exampleSentences: cw.exampleSentences,
+            distractors: cw.distractors,
+            synonyms: cw.synonyms,
+            antonyms: cw.antonyms,
+            spellingTip: cw.spellingTip,
+            tags: finalTags,
+            progress,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+
+        // Only updates tags_json + updated_at; progress_json and practice_events remain untouched
+        for (const owned of toTagExisting) {
+          const nextTags = [...owned.tags, tag];
+          statements.push(
+            env.DB.prepare(updateTagsSql).bind(JSON.stringify(nextTags), now, owned.id, session.sub)
+          );
+          updatedWords.push({ ...owned, tags: nextTags, updatedAt: now });
+        }
+
+        if (statements.length > 0) {
+          await env.DB.batch(statements);
+        }
+
+        return jsonResponse(
+          {
+            addedCount: inserted.length,
+            taggedExistingCount: updatedWords.length,
+            skippedCount,
+            words: inserted,
+            updatedWords,
+          },
+          201,
+          origin,
+          allowedOrigins
+        );
+      }
+
       if (pathname === '/api/words' && request.method === 'POST') {
         if (session.role === 'admin') {
           return jsonResponse({ error: 'Admin manages words via /api/common-words.' }, 403, origin, allowedOrigins);
@@ -1236,9 +1476,9 @@ export default {
               `INSERT INTO common_words (
                 id, word, word_lower, part_of_speech, syllables, definition,
                 example_sentences_json, distractors_json, synonyms_json, antonyms_json,
-                spelling_tip, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+                spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
                 flagged_at, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
             )
               .bind(
                 linkedCommonId,
@@ -1252,6 +1492,7 @@ export default {
                 JSON.stringify(validated.value.synonyms),
                 JSON.stringify(validated.value.antonyms),
                 validated.value.spellingTip,
+                JSON.stringify(validated.value.tags),
                 session.username,
                 now,
                 now
@@ -1605,7 +1846,14 @@ export default {
           if (!text) return jsonResponse({ error: 'AI returned an empty response.' }, 502, origin, allowedOrigins);
 
           const validated = validateEnrichmentResponse(JSON.parse(text), wordCheck.value);
-          if (!validated.ok) return jsonResponse({ error: validated.error }, 502, origin, allowedOrigins);
+          if (!validated.ok) {
+            return jsonResponse(
+              { error: validated.error },
+              validated.invalidWord ? 422 : 502,
+              origin,
+              allowedOrigins
+            );
+          }
           return jsonResponse(validated.value, 200, origin, allowedOrigins);
         }
 

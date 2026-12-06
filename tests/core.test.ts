@@ -25,6 +25,7 @@ import {
   validateWordText,
 } from '../shared/validation.ts';
 import { pcm16ToWav } from '../shared/wav.ts';
+import { parseBulkWordsInput, runWithRetries } from '../src/lib/bulkImport.ts';
 import { diffSpelling, isSpellingExactMatch, maskWordInSentence } from '../src/lib/diff.ts';
 import { buildMeaningChoices } from '../src/lib/meaningOptions.ts';
 import { buildPracticeSession, updateWordProgressForMode } from '../src/lib/spacedRepetition.ts';
@@ -92,6 +93,9 @@ describe('validation & input security', () => {
 
     const enriched = validateEnrichmentResponse(
       {
+        isValidWord: true,
+        suggestedCorrection: '',
+        invalidReason: '',
         word: 'accommodate',
         partOfSpeech: 'verb',
         definition: 'To provide room for someone.',
@@ -101,6 +105,50 @@ describe('validation & input security', () => {
       'accommodate'
     );
     expect(enriched.ok).toBe(true);
+
+    const gibberish = validateEnrichmentResponse(
+      {
+        isValidWord: false,
+        suggestedCorrection: '',
+        invalidReason: 'Not a real English word.',
+        word: 'Alskdjals',
+        partOfSpeech: 'other',
+        definition: '',
+      },
+      'Alskdjals'
+    );
+    expect(gibberish.ok).toBe(false);
+    if (!gibberish.ok) expect(gibberish.invalidWord).toBe(true);
+
+    const typo = validateEnrichmentResponse(
+      {
+        isValidWord: false,
+        suggestedCorrection: 'benevolent',
+        invalidReason: 'This looks like a spelling mistake.',
+        word: 'benevolant',
+        partOfSpeech: 'adjective',
+        definition: '',
+      },
+      'benevolant'
+    );
+    expect(typo.ok).toBe(false);
+    if (!typo.ok) {
+      expect(typo.invalidWord).toBe(true);
+      expect(typo.error).toContain('benevolent');
+    }
+
+    // Defense-in-depth: reject invented nonsense definitions even if model sets isValidWord=true
+    const sneakyNonsense = validateEnrichmentResponse(
+      {
+        isValidWord: true,
+        word: 'Alskdjals',
+        partOfSpeech: 'noun',
+        definition: 'A nonsense term used as a placeholder or example of random keystrokes.',
+      },
+      'Alskdjals'
+    );
+    expect(sneakyNonsense.ok).toBe(false);
+    if (!sneakyNonsense.ok) expect(sneakyNonsense.invalidWord).toBe(true);
   });
 });
 
@@ -335,5 +383,60 @@ describe('meaning mode option builder with unmastered peer words', () => {
     expect(peers2.length).toBe(2);
     expect(peers2.some((p) => p.sourceWord === 'reluctant')).toBe(false);
     expect(peers2.some((p) => p.sourceWord === 'imminent')).toBe(false);
+  });
+});
+
+describe('admin bulk word import & retry helper', () => {
+  it('parses comma/newline lists, strips bullets/numbers, deduplicates, and separates invalid entries', () => {
+    const parsed = parseBulkWordsInput(
+      '1. benevolent, ephemeral\n- self-conscious\nBenevolent, <bad>, o’clock\n\n2) meticulous'
+    );
+    expect(parsed.valid).toEqual(['benevolent', 'ephemeral', 'self-conscious', "o'clock", 'meticulous']);
+    expect(parsed.invalid.length).toBe(1);
+    expect(parsed.invalid[0].raw).toBe('<bad>');
+  });
+
+  it('retries failed operations up to 2 times (3 total attempts) before failing', async () => {
+    let calls = 0;
+    const okOnThird = await runWithRetries(
+      async (attempt) => {
+        calls += 1;
+        if (attempt < 3) throw new Error(`transient ${attempt}`);
+        return 'done';
+      },
+      2,
+      0
+    );
+    expect(okOnThird).toBe('done');
+    expect(calls).toBe(3);
+
+    let failCalls = 0;
+    await expect(
+      runWithRetries(
+        async () => {
+          failCalls += 1;
+          throw new Error('always fails');
+        },
+        2,
+        0
+      )
+    ).rejects.toThrow('always fails');
+    expect(failCalls).toBe(3);
+
+    // Non-transient HTTP 422 (invalid/non-existent word) must NOT burn extra retries
+    let nonRetryCalls = 0;
+    await expect(
+      runWithRetries(
+        async () => {
+          nonRetryCalls += 1;
+          const err = new Error('Not a real word') as Error & { status?: number };
+          err.status = 422;
+          throw err;
+        },
+        2,
+        0
+      )
+    ).rejects.toThrow('Not a real word');
+    expect(nonRetryCalls).toBe(1);
   });
 });
