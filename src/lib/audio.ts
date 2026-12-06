@@ -2,21 +2,105 @@ import type { AppSettings } from '../types/word.ts';
 import { fetchTtsAudio, isAiAvailable } from './storage/adapter.ts';
 import { idbGetAudio, idbPutAudio } from './storage/indexedDb.ts';
 
-let activeAudio: HTMLAudioElement | null = null;
+let sharedAudioCtx: AudioContext | null = null;
+let activeSourceNode: AudioBufferSourceNode | null = null;
+let activeAudioEl: HTMLAudioElement | null = null;
 let activeObjectUrl: string | null = null;
+let activeResolve: (() => void) | null = null;
+let activeTimeoutId: number | null = null;
+let playbackGen = 0;
+
+export interface SpeakResult {
+  source: 'gemini-cache' | 'gemini-live' | 'browser' | 'blocked';
+  notice?: string;
+}
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new Ctor();
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Must be called synchronously inside a user tap/click handler on iPadOS Safari.
+ * Unlocks a single shared AudioContext so audio fetched asynchronously via Gemini TTS
+ * still plays cleanly after `await fetch(...)` completes.
+ */
+export function unlockAudio(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    // Play a 1-sample silent buffer to satisfy iPadOS Safari's hardware unlock
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // Best-effort unlock
+  }
+}
+
+function clearActiveTimer(): void {
+  if (activeTimeoutId !== null) {
+    window.clearTimeout(activeTimeoutId);
+    activeTimeoutId = null;
+  }
+}
 
 export function stopSpeaking(): void {
-  if (activeAudio) {
-    activeAudio.pause();
-    activeAudio.currentTime = 0;
-    activeAudio = null;
+  playbackGen += 1;
+  clearActiveTimer();
+
+  if (activeSourceNode) {
+    try {
+      activeSourceNode.onended = null;
+      activeSourceNode.stop();
+      activeSourceNode.disconnect();
+    } catch {
+      // ignore already-stopped node
+    }
+    activeSourceNode = null;
   }
+
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.onended = null;
+      activeAudioEl.onerror = null;
+      activeAudioEl.pause();
+      activeAudioEl.currentTime = 0;
+    } catch {
+      // ignore
+    }
+    activeAudioEl = null;
+  }
+
   if (activeObjectUrl) {
     URL.revokeObjectURL(activeObjectUrl);
     activeObjectUrl = null;
   }
+
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+  }
+
+  if (activeResolve) {
+    const resolve = activeResolve;
+    activeResolve = null;
+    resolve();
   }
 }
 
@@ -29,41 +113,125 @@ function makeCacheKey(
   return `v2:${model}:${kind}:${voice}:${text.trim().toLowerCase()}`;
 }
 
-function playBlob(blob: Blob, playbackRate: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    stopSpeaking();
-    const url = URL.createObjectURL(blob);
-    activeObjectUrl = url;
-    const audio = new Audio(url);
-    audio.playbackRate = Math.max(0.6, Math.min(1.25, playbackRate));
-    activeAudio = audio;
+async function playWithWebAudio(
+  blob: Blob,
+  playbackRate: number,
+  gen: number
+): Promise<void> {
+  const ctx = getAudioContext();
+  if (!ctx) throw new Error('Web Audio API unavailable.');
 
-    audio.onended = () => {
-      if (activeObjectUrl === url) {
-        URL.revokeObjectURL(url);
-        activeObjectUrl = null;
-      }
-      if (activeAudio === audio) {
-        activeAudio = null;
+  if (ctx.state === 'suspended') {
+    await ctx.resume();
+  }
+  if (ctx.state !== 'running') {
+    const err = new Error('Autoplay blocked until tapped.');
+    err.name = 'NotAllowedError';
+    throw err;
+  }
+
+  const arrayBuf = await blob.arrayBuffer();
+  if (gen !== playbackGen) return;
+
+  // Slice copy because Safari detaches the passed ArrayBuffer during decodeAudioData
+  const audioBuffer = await ctx.decodeAudioData(arrayBuf.slice(0));
+  if (gen !== playbackGen) return;
+
+  return new Promise<void>((resolve) => {
+    const src = ctx.createBufferSource();
+    src.buffer = audioBuffer;
+    const clampedRate = Math.max(0.6, Math.min(1.25, playbackRate));
+    src.playbackRate.value = clampedRate;
+    src.connect(ctx.destination);
+
+    activeSourceNode = src;
+    activeResolve = resolve;
+
+    const finish = () => {
+      clearActiveTimer();
+      if (activeSourceNode === src) activeSourceNode = null;
+      if (activeResolve === resolve) activeResolve = null;
+      try {
+        src.disconnect();
+      } catch {
+        // ignore
       }
       resolve();
     };
-    audio.onerror = () => {
+
+    src.onended = finish;
+    const expectedMs = Math.ceil((audioBuffer.duration / clampedRate) * 1000) + 2500;
+    activeTimeoutId = window.setTimeout(finish, Math.max(4000, expectedMs));
+
+    src.start(0);
+  });
+}
+
+function playWithHtmlAudio(
+  blob: Blob,
+  playbackRate: number,
+  gen: number
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (gen !== playbackGen) {
+      resolve();
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    activeObjectUrl = url;
+    const audio = new Audio(url);
+    audio.setAttribute('playsinline', 'true');
+    audio.playbackRate = Math.max(0.6, Math.min(1.25, playbackRate));
+    activeAudioEl = audio;
+    activeResolve = resolve;
+
+    const cleanup = () => {
+      clearActiveTimer();
       if (activeObjectUrl === url) {
         URL.revokeObjectURL(url);
         activeObjectUrl = null;
       }
-      if (activeAudio === audio) {
-        activeAudio = null;
-      }
+      if (activeAudioEl === audio) activeAudioEl = null;
+      if (activeResolve === resolve) activeResolve = null;
+    };
+
+    audio.onended = () => {
+      cleanup();
+      resolve();
+    };
+    audio.onerror = () => {
+      cleanup();
       reject(new Error('Audio playback failed.'));
     };
 
+    // Guard against iPadOS Safari stalling silently on blob URLs
+    activeTimeoutId = window.setTimeout(() => {
+      cleanup();
+      reject(new Error('Audio playback timed out.'));
+    }, 15000);
+
     const playPromise = audio.play();
     if (playPromise) {
-      playPromise.catch((err) => reject(err));
+      playPromise.catch((err) => {
+        cleanup();
+        reject(err);
+      });
     }
   });
+}
+
+async function playBlob(blob: Blob, playbackRate: number, gen: number): Promise<void> {
+  if (blob.size < 44) {
+    throw new Error('Received empty audio clip.');
+  }
+  try {
+    await playWithWebAudio(blob, playbackRate, gen);
+  } catch (err) {
+    if (err instanceof Error && err.name === 'NotAllowedError') {
+      throw err;
+    }
+    await playWithHtmlAudio(blob, playbackRate, gen);
+  }
 }
 
 function pickBritishVoice(): SpeechSynthesisVoice | null {
@@ -71,7 +239,6 @@ function pickBritishVoice(): SpeechSynthesisVoice | null {
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  // Prefer high-quality British English voices common on iPadOS / macOS / Chrome
   const preferredNames = ['serena', 'martha', 'daniel', 'kate', 'stephanie', 'google uk english'];
   const gbVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('en-gb'));
 
@@ -85,53 +252,109 @@ function pickBritishVoice(): SpeechSynthesisVoice | null {
   return enVoices[0] ?? null;
 }
 
-export function speakWithBrowserTts(text: string, rate = 0.95): Promise<void> {
+export function speakWithBrowserTts(text: string, rate = 0.95, gen?: number): Promise<void> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       reject(new Error('Speech synthesis is not supported in this browser.'));
       return;
     }
-    stopSpeaking();
+    if (gen !== undefined && gen !== playbackGen) {
+      resolve();
+      return;
+    }
+
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // ignore
+    }
+
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-GB';
-    utterance.rate = Math.max(0.6, Math.min(1.25, rate));
+    const clampedRate = Math.max(0.6, Math.min(1.25, rate));
+    utterance.rate = clampedRate;
     const voice = pickBritishVoice();
     if (voice) utterance.voice = voice;
 
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve(); // Avoid noisy errors when cancelled mid-word
+    activeResolve = resolve;
+    const finish = () => {
+      clearActiveTimer();
+      if (activeResolve === resolve) activeResolve = null;
+      resolve();
+    };
+
+    utterance.onend = finish;
+    utterance.onerror = finish;
+
+    // Safety timeout: iPadOS Safari occasionally drops speechSynthesis events without firing onend/onerror
+    const estimatedMs = Math.max(3500, Math.ceil((text.length * 95) / clampedRate) + 4000);
+    activeTimeoutId = window.setTimeout(finish, estimatedMs);
+
     window.speechSynthesis.speak(utterance);
   });
 }
 
+function summarizeTtsFailure(err: unknown): string {
+  const raw = err instanceof Error ? err.message : '';
+  const lower = raw.toLowerCase();
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return 'Using device voice (cloud audio timed out).';
+  }
+  if (lower.includes('limit') || lower.includes('429')) {
+    return 'Using device voice (cloud audio limit reached).';
+  }
+  if (lower.includes('402') || lower.includes('payment')) {
+    return 'Using device voice (Gemini credits unavailable).';
+  }
+  if (lower.includes('offline') || lower.includes('network') || lower.includes('fetch')) {
+    return 'Using device voice (network unavailable).';
+  }
+  return 'Using device voice (cloud audio could not load).';
+}
+
 /**
  * Speaks a word or sentence aloud in British English:
- * 1. If Gemini TTS is enabled & available, checks IndexedDB cache first.
- * 2. Generates + caches WAV via Gemini TTS on first play.
- * 3. Transparently falls back to `en-GB` Web Speech API if offline or unconfigured.
+ * 1. Synchronously unlocks shared AudioContext on tap so iPadOS Safari plays reliably after async fetch.
+ * 2. Checks IndexedDB cache first; fetches & caches WAV via Gemini TTS on miss (with 12s timeout).
+ * 3. Falls back cleanly to `en-GB` Web Speech API with a non-blocking notice on failure,
+ *    and never leaves the UI stuck in a loading/speaking state.
  */
 export async function speakText(options: {
   text: string;
   kind: 'word' | 'sentence';
   settings: AppSettings;
   slow?: boolean;
-}): Promise<{ source: 'gemini-cache' | 'gemini-live' | 'browser' }> {
-  const { text, kind, settings, slow = false } = options;
+  isAutoPlay?: boolean;
+}): Promise<SpeakResult> {
+  const { text, kind, settings, slow = false, isAutoPlay = false } = options;
   const cleanText = text.trim();
   if (!cleanText) return { source: 'browser' };
 
+  if (!isAutoPlay) {
+    unlockAudio();
+  }
+
+  stopSpeaking();
+  const gen = playbackGen;
+
   const rate = slow ? Math.max(0.68, settings.speechRate * 0.76) : settings.speechRate;
   const useGemini = settings.ttsProvider === 'gemini-with-fallback' && isAiAvailable(settings);
+  let fallbackNotice: string | undefined;
 
   if (useGemini) {
     const cacheKey = makeCacheKey(cleanText, kind, settings.geminiVoice, settings.geminiTtsModel);
     const cached = await idbGetAudio(cacheKey);
-    if (cached) {
+    if (gen !== playbackGen) return { source: 'gemini-cache' };
+
+    if (cached && cached.size >= 44) {
       try {
-        await playBlob(cached, rate);
+        await playBlob(cached, rate, gen);
         return { source: 'gemini-cache' };
-      } catch {
-        // Fall through to browser TTS
+      } catch (err) {
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          return { source: 'blocked', notice: 'Tap “Say word” to play audio on this device.' };
+        }
+        fallbackNotice = 'Using device voice (cached audio could not play).';
       }
     } else {
       try {
@@ -140,15 +363,39 @@ export async function speakText(options: {
           kind,
           voice: settings.geminiVoice,
         });
+        if (gen !== playbackGen) return { source: 'gemini-live' };
+        if (blob.size < 44) {
+          throw new Error('Empty audio response from server.');
+        }
         await idbPutAudio(cacheKey, blob);
-        await playBlob(blob, rate);
+        await playBlob(blob, rate, gen);
         return { source: 'gemini-live' };
-      } catch {
-        // Gracefully degrade to browser British English voice
+      } catch (err) {
+        if (err instanceof Error && err.name === 'NotAllowedError') {
+          return { source: 'blocked', notice: 'Audio ready — tap “Say word” to play.' };
+        }
+        fallbackNotice = summarizeTtsFailure(err);
       }
     }
   }
 
-  await speakWithBrowserTts(cleanText, rate);
-  return { source: 'browser' };
+  if (gen !== playbackGen) return { source: 'browser' };
+
+  // Avoid silent hung speechSynthesis during blocked auto-play on iPadOS
+  if (isAutoPlay) {
+    const ctx = getAudioContext();
+    if (ctx && ctx.state === 'suspended') {
+      return { source: 'blocked', notice: 'Tap “Say word” to hear the word.' };
+    }
+  }
+
+  try {
+    await speakWithBrowserTts(cleanText, rate, gen);
+    return { source: 'browser', notice: fallbackNotice };
+  } catch {
+    return {
+      source: 'blocked',
+      notice: fallbackNotice || 'Could not play audio on this device. Tap “Say word” to retry.',
+    };
+  }
 }

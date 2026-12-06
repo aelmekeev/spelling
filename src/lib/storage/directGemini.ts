@@ -125,7 +125,7 @@ export async function directGeminiTts(
   params: { text: string; kind: 'word' | 'sentence'; voice: GeminiVoice }
 ): Promise<Blob> {
   const payload = buildTtsPayload(params.text, params.kind, params.voice);
-  const raw = await callGemini(apiKey, ttsModel || DEFAULT_GEMINI_TTS_MODEL, payload, 25000);
+  const raw = await callGemini(apiKey, ttsModel || DEFAULT_GEMINI_TTS_MODEL, payload, 12000);
   const audio = extractGeminiAudio(raw);
   if (!audio) {
     throw new Error('Gemini TTS did not return audio.');

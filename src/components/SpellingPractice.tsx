@@ -22,6 +22,7 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
   const [showSyllableHint, setShowSyllableHint] = useState(false);
   const [retypeSuccess, setRetypeSuccess] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [sentenceIndex] = useState(() =>
     word.exampleSentences.length > 0
       ? Math.floor(Math.random() * word.exampleSentences.length)
@@ -35,10 +36,12 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
   );
 
   const playWord = useCallback(
-    async (slow = false) => {
+    async (slow = false, isAutoPlay = false) => {
       setSpeaking(true);
+      if (!isAutoPlay) setAudioNotice(null);
       try {
-        await speakText({ text: word.word, kind: 'word', settings, slow });
+        const res = await speakText({ text: word.word, kind: 'word', settings, slow, isAutoPlay });
+        setAudioNotice(res.notice ?? null);
       } finally {
         setSpeaking(false);
       }
@@ -49,8 +52,10 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
   const playSentence = useCallback(async () => {
     if (!sentence) return;
     setSpeaking(true);
+    setAudioNotice(null);
     try {
-      await speakText({ text: sentence, kind: 'sentence', settings, slow: false });
+      const res = await speakText({ text: sentence, kind: 'sentence', settings, slow: false });
+      setAudioNotice(res.notice ?? null);
     } finally {
       setSpeaking(false);
     }
@@ -65,9 +70,10 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
     setShowFirstLetter(false);
     setShowSyllableHint(false);
     setRetypeSuccess(false);
+    setAudioNotice(null);
 
     if (settings.autoPlayWordAudio) {
-      void playWord(false);
+      void playWord(false, true);
     }
     return () => {
       stopSpeaking();
@@ -130,16 +136,14 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
           <button
             type="button"
             className="btn btn-primary btn-lg"
-            onClick={() => void playWord(false)}
-            disabled={speaking}
+            onClick={() => void playWord(false, false)}
           >
-            {speaking ? 'Reading…' : 'Say word'}
+            {speaking ? 'Loading audio…' : 'Say word'}
           </button>
           <button
             type="button"
             className="btn"
-            onClick={() => void playWord(true)}
-            disabled={speaking}
+            onClick={() => void playWord(true, false)}
           >
             Slowly
           </button>
@@ -148,12 +152,17 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
               type="button"
               className="btn btn-soft"
               onClick={() => void playSentence()}
-              disabled={speaking}
             >
               Hear in a sentence
             </button>
           ) : null}
         </div>
+
+        {audioNotice ? (
+          <p className="field-hint" role="status" style={{ margin: 0 }}>
+            {audioNotice}
+          </p>
+        ) : null}
 
         {/* Optional gentle hints before submitting */}
         {stage === 'attempt' ? (

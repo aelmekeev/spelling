@@ -347,7 +347,7 @@ export async function remoteTts(
       method: 'POST',
       body: JSON.stringify(params),
     },
-    25000
+    12000
   );
   return await res.blob();
 }

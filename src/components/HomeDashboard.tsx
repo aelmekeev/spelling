@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { unlockAudio } from '../lib/audio.ts';
 import { computeLibraryStats } from '../lib/spacedRepetition.ts';
 import type { AppSettings, PracticeMode, WordEntry } from '../types/word.ts';
 
@@ -201,7 +202,10 @@ export function HomeDashboard({
                 type="button"
                 className="btn btn-primary btn-lg"
                 disabled={!canStart}
-                onClick={() => onStartSession({ mode, count, tagFilter, trickyOnly })}
+                onClick={() => {
+                  unlockAudio();
+                  onStartSession({ mode, count, tagFilter, trickyOnly });
+                }}
               >
                 Start session
               </button>

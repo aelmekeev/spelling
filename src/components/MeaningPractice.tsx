@@ -36,6 +36,7 @@ export function MeaningPractice({
   const [usedSentenceClue, setUsedSentenceClue] = useState(false);
   const [showSentenceText, setShowSentenceText] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
 
   const sentence = word.exampleSentences[0] ?? '';
 
@@ -78,6 +79,7 @@ export function MeaningPractice({
     setSelectedId(null);
     setUsedSentenceClue(false);
     setShowSentenceText(false);
+    setAudioNotice(null);
     return () => {
       stopSpeaking();
     };
@@ -85,8 +87,10 @@ export function MeaningPractice({
 
   const handlePlayWord = useCallback(async () => {
     setSpeaking(true);
+    setAudioNotice(null);
     try {
-      await speakText({ text: word.word, kind: 'word', settings });
+      const res = await speakText({ text: word.word, kind: 'word', settings });
+      setAudioNotice(res.notice ?? null);
     } finally {
       setSpeaking(false);
     }
@@ -97,8 +101,10 @@ export function MeaningPractice({
     setUsedSentenceClue(true);
     setShowSentenceText(true);
     setSpeaking(true);
+    setAudioNotice(null);
     try {
-      await speakText({ text: sentence, kind: 'sentence', settings });
+      const res = await speakText({ text: sentence, kind: 'sentence', settings });
+      setAudioNotice(res.notice ?? null);
     } finally {
       setSpeaking(false);
     }
@@ -150,21 +156,25 @@ export function MeaningPractice({
             type="button"
             className="btn"
             onClick={() => void handlePlayWord()}
-            disabled={speaking}
           >
-            {speaking ? 'Reading…' : 'Say word'}
+            {speaking ? 'Loading audio…' : 'Say word'}
           </button>
           {sentence ? (
             <button
               type="button"
               className="btn btn-soft"
               onClick={() => void handlePlaySentence()}
-              disabled={speaking}
             >
               Hear in a sentence
             </button>
           ) : null}
         </div>
+
+        {audioNotice ? (
+          <p className="field-hint" role="status" style={{ margin: 0, textAlign: 'center' }}>
+            {audioNotice}
+          </p>
+        ) : null}
 
         {showSentenceText && sentence ? (
           <p className="sentence-clue-box" style={{ margin: '0 auto', textAlign: 'center' }}>

@@ -30,6 +30,7 @@ export function ExplainPractice({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ValidatedExplainResult | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
 
   const aiReady = isAiAvailable(settings);
   const micSupported = isVoiceRecordingSupported();
@@ -152,31 +153,35 @@ export function ExplainPractice({
           <button
             type="button"
             className="btn"
-            disabled={speaking || status === 'recording'}
+            disabled={status === 'recording'}
             onClick={async () => {
               setSpeaking(true);
+              setAudioNotice(null);
               try {
-                await speakText({ text: word.word, kind: 'word', settings });
+                const res = await speakText({ text: word.word, kind: 'word', settings });
+                setAudioNotice(res.notice ?? null);
               } finally {
                 setSpeaking(false);
               }
             }}
           >
-            Say word
+            {speaking ? 'Loading audio…' : 'Say word'}
           </button>
           {word.exampleSentences[0] ? (
             <button
               type="button"
               className="btn btn-soft"
-              disabled={speaking || status === 'recording'}
+              disabled={status === 'recording'}
               onClick={async () => {
                 setSpeaking(true);
+                setAudioNotice(null);
                 try {
-                  await speakText({
+                  const res = await speakText({
                     text: word.exampleSentences[0],
                     kind: 'sentence',
                     settings,
                   });
+                  setAudioNotice(res.notice ?? null);
                 } finally {
                   setSpeaking(false);
                 }
@@ -186,6 +191,12 @@ export function ExplainPractice({
             </button>
           ) : null}
         </div>
+
+        {audioNotice ? (
+          <p className="field-hint" role="status" style={{ margin: 0, textAlign: 'center' }}>
+            {audioNotice}
+          </p>
+        ) : null}
 
         {!aiReady ? (
           <div className="inline-banner inline-banner-info">
