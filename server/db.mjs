@@ -26,6 +26,7 @@ export function openWordbookDb(dbPath) {
       part_of_speech TEXT NOT NULL,
       syllables TEXT NOT NULL DEFAULT '',
       definition TEXT NOT NULL DEFAULT '',
+      definitions_json TEXT NOT NULL DEFAULT '[]',
       example_sentences_json TEXT NOT NULL DEFAULT '[]',
       distractors_json TEXT NOT NULL DEFAULT '[]',
       synonyms_json TEXT NOT NULL DEFAULT '[]',
@@ -52,6 +53,7 @@ export function openWordbookDb(dbPath) {
       part_of_speech TEXT NOT NULL,
       syllables TEXT NOT NULL DEFAULT '',
       definition TEXT NOT NULL DEFAULT '',
+      definitions_json TEXT NOT NULL DEFAULT '[]',
       example_sentences_json TEXT NOT NULL DEFAULT '[]',
       distractors_json TEXT NOT NULL DEFAULT '[]',
       synonyms_json TEXT NOT NULL DEFAULT '[]',
@@ -97,15 +99,22 @@ export function openWordbookDb(dbPath) {
     );
   `);
 
-  ensureCommonWordsTagsColumn(db);
+  ensureSchemaMigrations(db);
   migrateLegacyWordsToCommon(db);
   return db;
 }
 
-function ensureCommonWordsTagsColumn(db) {
-  const cols = db.prepare('PRAGMA table_info(common_words)').all();
-  if (!cols.some((c) => c.name === 'tags_json')) {
+function ensureSchemaMigrations(db) {
+  const cwCols = db.prepare('PRAGMA table_info(common_words)').all();
+  if (!cwCols.some((c) => c.name === 'tags_json')) {
     db.exec("ALTER TABLE common_words ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (!cwCols.some((c) => c.name === 'definitions_json')) {
+    db.exec("ALTER TABLE common_words ADD COLUMN definitions_json TEXT NOT NULL DEFAULT '[]';");
+  }
+  const uwCols = db.prepare('PRAGMA table_info(user_words)').all();
+  if (!uwCols.some((c) => c.name === 'definitions_json')) {
+    db.exec("ALTER TABLE user_words ADD COLUMN definitions_json TEXT NOT NULL DEFAULT '[]';");
   }
 }
 
@@ -152,15 +161,27 @@ function safeParse(raw, fallback) {
   }
 }
 
+function parseDefinitions(definitionsJson, fallbackDefinition) {
+  const parsed = safeParse(definitionsJson, []);
+  if (Array.isArray(parsed) && parsed.length > 0) {
+    return parsed.filter((d) => typeof d === 'string' && d.trim());
+  }
+  return fallbackDefinition && String(fallbackDefinition).trim()
+    ? [String(fallbackDefinition).trim()]
+    : [];
+}
+
 export function rowToUserWord(row) {
   if (!row) return null;
+  const definitions = parseDefinitions(row.definitions_json, row.definition);
   return {
     id: row.id,
     commonWordId: row.common_word_id || undefined,
     word: row.word,
     partOfSpeech: row.part_of_speech,
     syllables: row.syllables,
-    definition: row.definition,
+    definition: definitions[0] || row.definition || '',
+    definitions,
     exampleSentences: safeParse(row.example_sentences_json, []),
     distractors: safeParse(row.distractors_json, []),
     synonyms: safeParse(row.synonyms_json, []),
@@ -179,12 +200,14 @@ export function rowToUserWord(row) {
 
 export function rowToCommonWord(row) {
   if (!row) return null;
+  const definitions = parseDefinitions(row.definitions_json, row.definition);
   return {
     id: row.id,
     word: row.word,
     partOfSpeech: row.part_of_speech,
     syllables: row.syllables,
-    definition: row.definition,
+    definition: definitions[0] || row.definition || '',
+    definitions,
     exampleSentences: safeParse(row.example_sentences_json, []),
     distractors: safeParse(row.distractors_json, []),
     synonyms: safeParse(row.synonyms_json, []),

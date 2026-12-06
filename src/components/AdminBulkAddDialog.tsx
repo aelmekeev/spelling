@@ -135,6 +135,7 @@ export function AdminBulkAddDialog({
                     partOfSpeech: existing.partOfSpeech,
                     syllables: existing.syllables,
                     definition: existing.definition,
+                    definitions: existing.definitions,
                     exampleSentences: existing.exampleSentences,
                     distractors: existing.distractors,
                     synonyms: existing.synonyms,

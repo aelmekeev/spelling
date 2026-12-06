@@ -199,6 +199,7 @@ export function AdminDashboard({
           partOfSpeech: 'other',
           syllables: '',
           definition: '',
+          definitions: [],
           exampleSentences: [],
           distractors: [],
           synonyms: [],
@@ -541,6 +542,9 @@ export function AdminDashboard({
                         <span className="badge">Added by {w.createdBy}</span>
                       )}
                       {w.flagged ? <span className="badge badge-learning">Flagged</span> : null}
+                      {(w.definitions?.length ?? 0) > 1 ? (
+                        <span className="badge">{w.definitions.length} descriptions</span>
+                      ) : null}
                       <span className="badge">{w.distractors.length} distractors</span>
                       {(w.tags ?? []).map((t) => (
                         <span key={t} className="badge badge-familiar">

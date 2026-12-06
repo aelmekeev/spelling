@@ -14,6 +14,11 @@ export function createStarterWords(): WordEntry[] {
       partOfSpeech: 'adjective' as const,
       syllables: 'be·nev·o·lent',
       definition: 'Kind, generous, and wanting to help other people.',
+      definitions: [
+        'Kind, generous, and wanting to help other people.',
+        'Showing genuine goodwill and caring about others’ wellbeing.',
+        'Warm-hearted and eager to do good deeds for those around you.',
+      ],
       exampleSentences: [
         'The benevolent headteacher opened the library early so pupils could stay warm before school.',
         'A benevolent neighbour left a basket of freshly picked apples on our doorstep.',
@@ -35,6 +40,11 @@ export function createStarterWords(): WordEntry[] {
       partOfSpeech: 'adjective' as const,
       syllables: 're·luc·tant',
       definition: 'Unwilling or hesitant to do something.',
+      definitions: [
+        'Unwilling or hesitant to do something.',
+        'Holding back because you do not really want to take part.',
+        'Slow to agree because you feel unsure or unenthusiastic.',
+      ],
       exampleSentences: [
         'Maya was reluctant to leave the warm sitting room for a walk in the pouring rain.',
         'He gave a reluctant nod and handed over his favourite cricket bat.',
@@ -55,7 +65,12 @@ export function createStarterWords(): WordEntry[] {
       word: 'accommodate',
       partOfSpeech: 'verb' as const,
       syllables: 'ac·com·mo·date',
-      definition: 'To provide enough room for someone, or to adjust to fit their needs.',
+      definition: 'To provide enough room or a place to stay for someone.',
+      definitions: [
+        'To provide enough room or a place to stay for someone.',
+        'To fit someone’s needs by adjusting plans or arrangements.',
+        'To have enough space to hold a group of people or things comfortably.',
+      ],
       exampleSentences: [
         'The village hall can comfortably accommodate two hundred guests for the autumn concert.',
         'The museum changed the tour times to accommodate our school coach.',
@@ -77,6 +92,11 @@ export function createStarterWords(): WordEntry[] {
       partOfSpeech: 'adjective' as const,
       syllables: 'mis·chie·vous',
       definition: 'Playfully causing minor trouble or teasing in a lighthearted way.',
+      definitions: [
+        'Playfully causing minor trouble or teasing in a lighthearted way.',
+        'Fond of cheekily playing tricks without meaning real harm.',
+        'Showing a cheeky, playful desire to stir up harmless trouble.',
+      ],
       exampleSentences: [
         'The mischievous puppy hid one of Dad’s slippers behind the sofa.',
         'With a mischievous grin, she swapped the salt and sugar labels.',
@@ -98,6 +118,11 @@ export function createStarterWords(): WordEntry[] {
       partOfSpeech: 'adjective' as const,
       syllables: 'im·mi·nent',
       definition: 'About to happen very soon.',
+      definitions: [
+        'About to happen very soon.',
+        'Likely to arrive or take place at any moment now.',
+        'Close at hand and just moments away from beginning.',
+      ],
       exampleSentences: [
         'Dark thunderclouds gathered above the pitch, warning us that a storm was imminent.',
         'The station announcer warned passengers that the train’s departure was imminent.',
@@ -119,6 +144,11 @@ export function createStarterWords(): WordEntry[] {
       partOfSpeech: 'noun' as const,
       syllables: 'per·se·ver·ance',
       definition: 'Continuing to try steadily at something difficult without giving up.',
+      definitions: [
+        'Continuing to try steadily at something difficult without giving up.',
+        'Determination to keep going even when a task takes lots of effort.',
+        'Refusing to quit and working patiently until you succeed.',
+      ],
       exampleSentences: [
         'Learning to play the violin piece smoothly took weeks of quiet perseverance.',
         'Her perseverance paid off when she finally solved the tricky logic puzzle.',

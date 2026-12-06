@@ -384,6 +384,33 @@ describe('meaning mode option builder with unmastered peer words', () => {
     expect(peers2.some((p) => p.sourceWord === 'reluctant')).toBe(false);
     expect(peers2.some((p) => p.sourceWord === 'imminent')).toBe(false);
   });
+
+  it('picks randomly across multiple definitions and never places alternate valid definitions as distractors', () => {
+    const words = createStarterWords();
+    const target = words.find((w) => w.word === 'benevolent')!;
+    expect(target.definitions.length).toBe(3);
+
+    // Inject one of target's own alternate definitions into distractors to confirm it gets excluded
+    const targetWithOverlap = {
+      ...target,
+      distractors: [target.definitions[1], ...target.distractors],
+    };
+
+    const optFirst = buildMeaningChoices(targetWithOverlap, words, () => 0.0);
+    const optLast = buildMeaningChoices(targetWithOverlap, words, () => 0.99);
+    const correctFirst = optFirst.find((o) => o.isCorrect)!;
+    const correctLast = optLast.find((o) => o.isCorrect)!;
+
+    expect(correctFirst.text).toBe(target.definitions[0]);
+    expect(correctLast.text).toBe(target.definitions[2]);
+    // None of the distractors in either question may match ANY of target's 3 valid definitions
+    const validLower = new Set(target.definitions.map((d) => d.toLowerCase()));
+    for (const o of [...optFirst, ...optLast]) {
+      if (!o.isCorrect) {
+        expect(validLower.has(o.text.toLowerCase())).toBe(false);
+      }
+    }
+  });
 });
 
 describe('admin bulk word import & retry helper', () => {

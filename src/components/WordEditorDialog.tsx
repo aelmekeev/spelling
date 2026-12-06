@@ -41,7 +41,7 @@ export function WordEditorDialog({
   const [contextNote, setContextNote] = useState('');
   const [partOfSpeech, setPartOfSpeech] = useState<PartOfSpeech>('other');
   const [syllables, setSyllables] = useState('');
-  const [definition, setDefinition] = useState('');
+  const [definitionsText, setDefinitionsText] = useState('');
   const [sentencesText, setSentencesText] = useState('');
   const [distractorsText, setDistractorsText] = useState('');
   const [synonymsText, setSynonymsText] = useState('');
@@ -68,7 +68,12 @@ export function WordEditorDialog({
     setWord(match.word);
     setPartOfSpeech(match.partOfSpeech);
     setSyllables(match.syllables);
-    setDefinition(match.definition);
+    const defs = match.definitions?.length
+      ? match.definitions
+      : match.definition
+        ? [match.definition]
+        : [];
+    setDefinitionsText(defs.join('\n'));
     setSentencesText(match.exampleSentences.join('\n'));
     setDistractorsText(match.distractors.join('\n'));
     setSynonymsText(match.synonyms.join(', '));
@@ -89,7 +94,12 @@ export function WordEditorDialog({
       setWord(editingWord.word);
       setPartOfSpeech(editingWord.partOfSpeech);
       setSyllables(editingWord.syllables);
-      setDefinition(editingWord.definition);
+      const defs = editingWord.definitions?.length
+        ? editingWord.definitions
+        : editingWord.definition
+          ? [editingWord.definition]
+          : [];
+      setDefinitionsText(defs.join('\n'));
       setSentencesText(editingWord.exampleSentences.join('\n'));
       setDistractorsText(editingWord.distractors.join('\n'));
       setSynonymsText(editingWord.synonyms.join(', '));
@@ -104,7 +114,7 @@ export function WordEditorDialog({
       setWord('');
       setPartOfSpeech('other');
       setSyllables('');
-      setDefinition('');
+      setDefinitionsText('');
       setSentencesText('');
       setDistractorsText('');
       setSynonymsText('');
@@ -143,7 +153,12 @@ export function WordEditorDialog({
       setWord(data.word);
       setPartOfSpeech(data.partOfSpeech);
       setSyllables(data.syllables);
-      setDefinition(data.definition);
+      const defs = data.definitions?.length
+        ? data.definitions
+        : data.definition
+          ? [data.definition]
+          : [];
+      setDefinitionsText(defs.join('\n'));
       setSentencesText(data.exampleSentences.join('\n'));
       setDistractorsText(data.distractors.join('\n'));
       setSynonymsText(data.synonyms.join(', '));
@@ -188,12 +203,14 @@ export function WordEditorDialog({
         .map((s) => s.trim())
         .filter(Boolean);
 
+    const definitions = splitLines(definitionsText);
     const candidate = {
       id: editingWord?.id,
       word,
       partOfSpeech,
       syllables,
-      definition,
+      definition: definitions[0] ?? '',
+      definitions,
       exampleSentences: splitLines(sentencesText),
       distractors: splitLines(distractorsText),
       synonyms: splitCommas(synonymsText),
@@ -442,14 +459,15 @@ export function WordEditorDialog({
 
       <div className="field-group">
         <label htmlFor="ed-def" className="field-label">
-          10yo-friendly definition
+          10yo-friendly definitions (one per line, ~3 recommended)
         </label>
         <textarea
           id="ed-def"
           className="textarea-input"
-          value={definition}
-          onChange={(e) => setDefinition(e.target.value)}
-          placeholder="Clear British English definition without repeating the word itself"
+          style={{ minHeight: 110 }}
+          value={definitionsText}
+          onChange={(e) => setDefinitionsText(e.target.value)}
+          placeholder="Different ways to describe the meaning (or common multiple meanings). One is picked at random in Meaning mode."
         />
       </div>
 

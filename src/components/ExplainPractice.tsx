@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ValidatedExplainResult } from '../../shared/validation.ts';
 import { speakText, stopSpeaking } from '../lib/audio.ts';
+import { getWordDefinitions } from '../lib/meaningOptions.ts';
 import {
   isSecureContextForMic,
   isVoiceRecordingSupported,
@@ -64,9 +65,10 @@ export function ExplainPractice({
       setStatus('checking');
       setError(null);
       try {
+        const allDefs = getWordDefinitions(word);
         const evaluated = await evaluateExplanationWithAi(settings, {
           word: word.word,
-          definition: word.definition,
+          definition: allDefs.join(' | ').slice(0, 280),
           audioBase64: recording.audioBase64,
           mimeType: recording.mimeType,
         });
@@ -329,9 +331,9 @@ export function ExplainPractice({
               </p>
             ) : null}
 
-            {word.definition ? (
+            {getWordDefinitions(word).length > 0 ? (
               <p style={{ margin: 0, fontSize: '0.92rem' }}>
-                <strong>Reference meaning:</strong> {word.definition}
+                <strong>Reference meaning:</strong> {getWordDefinitions(word).join(' · ')}
               </p>
             ) : null}
           </div>

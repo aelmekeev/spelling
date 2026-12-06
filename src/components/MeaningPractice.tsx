@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { speakText, stopSpeaking } from '../lib/audio.ts';
-import { buildMeaningChoices, type MeaningChoiceOption } from '../lib/meaningOptions.ts';
+import {
+  buildMeaningChoices,
+  getWordDefinitions,
+  type MeaningChoiceOption,
+} from '../lib/meaningOptions.ts';
 import type { AppSettings, WordEntry } from '../types/word.ts';
 
 interface MeaningPracticeProps {
@@ -68,6 +72,14 @@ export function MeaningPractice({
   }, [sentence, settings]);
 
   const selectedOption = options.find((o) => o.id === selectedId) ?? null;
+  const correctOption = options.find((o) => o.isCorrect) ?? null;
+  const otherDefinitions = useMemo(
+    () =>
+      getWordDefinitions(word).filter(
+        (d) => !correctOption || d.toLowerCase() !== correctOption.text.toLowerCase()
+      ),
+    [word, correctOption]
+  );
   const revealed = selectedOption !== null;
   const isCorrect = Boolean(selectedOption?.isCorrect);
 
@@ -199,6 +211,11 @@ export function MeaningPractice({
             {sentence ? (
               <p style={{ margin: 0, fontFamily: 'var(--font-serif)', fontStyle: 'italic' }}>
                 “{sentence}”
+              </p>
+            ) : null}
+            {otherDefinitions.length > 0 ? (
+              <p style={{ margin: 0, fontSize: '0.9rem', color: 'var(--ink-muted)' }}>
+                <strong>Also:</strong> {otherDefinitions.join(' · ')}
               </p>
             ) : null}
             {settings.showSynonymsOnReveal && (word.synonyms.length > 0 || word.antonyms.length > 0) ? (

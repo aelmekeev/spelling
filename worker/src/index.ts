@@ -73,6 +73,7 @@ interface UserWordRow {
   part_of_speech: string;
   syllables: string;
   definition: string;
+  definitions_json?: string;
   example_sentences_json: string;
   distractors_json: string;
   synonyms_json: string;
@@ -91,6 +92,7 @@ interface CommonWordRow {
   part_of_speech: string;
   syllables: string;
   definition: string;
+  definitions_json?: string;
   example_sentences_json: string;
   distractors_json: string;
   synonyms_json: string;
@@ -265,14 +267,23 @@ function safeParse<T>(raw: string, fallback: T): T {
   }
 }
 
+function parseDefinitions(definitionsJson: string | undefined, fallbackDef: string): string[] {
+  const parsed = safeParse<string[]>(definitionsJson ?? '[]', []);
+  const clean = Array.isArray(parsed) ? parsed.filter((d) => typeof d === 'string' && d.trim()) : [];
+  if (clean.length > 0) return clean;
+  return fallbackDef && fallbackDef.trim() ? [fallbackDef.trim()] : [];
+}
+
 function rowToUserWord(row: UserWordRow) {
+  const definitions = parseDefinitions(row.definitions_json, row.definition);
   return {
     id: row.id,
     commonWordId: row.common_word_id || undefined,
     word: row.word,
     partOfSpeech: row.part_of_speech,
     syllables: row.syllables,
-    definition: row.definition,
+    definition: definitions[0] ?? row.definition ?? '',
+    definitions,
     exampleSentences: safeParse<string[]>(row.example_sentences_json, []),
     distractors: safeParse<string[]>(row.distractors_json, []),
     synonyms: safeParse<string[]>(row.synonyms_json, []),
@@ -286,12 +297,14 @@ function rowToUserWord(row: UserWordRow) {
 }
 
 function rowToCommonWord(row: CommonWordRow) {
+  const definitions = parseDefinitions(row.definitions_json, row.definition);
   return {
     id: row.id,
     word: row.word,
     partOfSpeech: row.part_of_speech,
     syllables: row.syllables,
-    definition: row.definition,
+    definition: definitions[0] ?? row.definition ?? '',
+    definitions,
     exampleSentences: safeParse<string[]>(row.example_sentences_json, []),
     distractors: safeParse<string[]>(row.distractors_json, []),
     synonyms: safeParse<string[]>(row.synonyms_json, []),
@@ -956,11 +969,11 @@ export default {
         const id = generateId('cw');
         await env.DB.prepare(
           `INSERT INTO common_words (
-            id, word, word_lower, part_of_speech, syllables, definition,
+            id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
             example_sentences_json, distractors_json, synonyms_json, antonyms_json,
             spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
             flagged_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
         )
           .bind(
             id,
@@ -969,6 +982,7 @@ export default {
             validated.value.partOfSpeech,
             validated.value.syllables,
             validated.value.definition,
+            JSON.stringify(validated.value.definitions),
             JSON.stringify(validated.value.exampleSentences),
             JSON.stringify(validated.value.distractors),
             JSON.stringify(validated.value.synonyms),
@@ -1001,7 +1015,7 @@ export default {
           const now = new Date().toISOString();
           const res = await env.DB.prepare(
             `UPDATE common_words SET
-              word = ?, word_lower = ?, part_of_speech = ?, syllables = ?, definition = ?,
+              word = ?, word_lower = ?, part_of_speech = ?, syllables = ?, definition = ?, definitions_json = ?,
               example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
               antonyms_json = ?, spelling_tip = ?, tags_json = ?, curated_by_admin = 1,
               flagged = 0, flag_reason = '', flagged_by = '', flagged_at = NULL, updated_at = ?
@@ -1013,6 +1027,7 @@ export default {
               validated.value.partOfSpeech,
               validated.value.syllables,
               validated.value.definition,
+              JSON.stringify(validated.value.definitions),
               JSON.stringify(validated.value.exampleSentences),
               JSON.stringify(validated.value.distractors),
               JSON.stringify(validated.value.synonyms),
@@ -1319,6 +1334,7 @@ export default {
             partOfSpeech: cw.partOfSpeech,
             syllables: cw.syllables,
             definition: cw.definition,
+            definitions: cw.definitions,
             exampleSentences: cw.exampleSentences,
             distractors: cw.distractors,
             synonyms: cw.synonyms,
@@ -1354,10 +1370,10 @@ export default {
         const inserted: ReturnType<typeof rowToUserWord>[] = [];
         const updatedWords: ReturnType<typeof rowToUserWord>[] = [];
         const insertSql = `INSERT INTO user_words (
-          id, user_id, common_word_id, word, part_of_speech, syllables, definition,
+          id, user_id, common_word_id, word, part_of_speech, syllables, definition, definitions_json,
           example_sentences_json, distractors_json, synonyms_json, antonyms_json,
           spelling_tip, tags_json, progress_json, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
         const updateTagsSql =
           'UPDATE user_words SET tags_json = ?, updated_at = ? WHERE id = ? AND user_id = ?';
 
@@ -1375,6 +1391,7 @@ export default {
               cw.partOfSpeech,
               cw.syllables,
               cw.definition,
+              JSON.stringify(cw.definitions),
               JSON.stringify(cw.exampleSentences),
               JSON.stringify(cw.distractors),
               JSON.stringify(cw.synonyms),
@@ -1393,6 +1410,7 @@ export default {
             partOfSpeech: cw.partOfSpeech,
             syllables: cw.syllables,
             definition: cw.definition,
+            definitions: cw.definitions,
             exampleSentences: cw.exampleSentences,
             distractors: cw.distractors,
             synonyms: cw.synonyms,
@@ -1474,11 +1492,11 @@ export default {
             linkedCommonId = generateId('cw');
             await env.DB.prepare(
               `INSERT INTO common_words (
-                id, word, word_lower, part_of_speech, syllables, definition,
+                id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
                 example_sentences_json, distractors_json, synonyms_json, antonyms_json,
                 spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
                 flagged_at, created_at, updated_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
             )
               .bind(
                 linkedCommonId,
@@ -1487,6 +1505,7 @@ export default {
                 validated.value.partOfSpeech,
                 validated.value.syllables,
                 validated.value.definition,
+                JSON.stringify(validated.value.definitions),
                 JSON.stringify(validated.value.exampleSentences),
                 JSON.stringify(validated.value.distractors),
                 JSON.stringify(validated.value.synonyms),
@@ -1503,10 +1522,10 @@ export default {
 
         await env.DB.prepare(
           `INSERT INTO user_words (
-            id, user_id, common_word_id, word, part_of_speech, syllables, definition,
+            id, user_id, common_word_id, word, part_of_speech, syllables, definition, definitions_json,
             example_sentences_json, distractors_json, synonyms_json, antonyms_json,
             spelling_tip, tags_json, progress_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
           .bind(
             id,
@@ -1516,6 +1535,7 @@ export default {
             validated.value.partOfSpeech,
             validated.value.syllables,
             validated.value.definition,
+            JSON.stringify(validated.value.definitions),
             JSON.stringify(validated.value.exampleSentences),
             JSON.stringify(validated.value.distractors),
             JSON.stringify(validated.value.synonyms),
@@ -1641,7 +1661,7 @@ export default {
           const now = new Date().toISOString();
           await env.DB.prepare(
             `UPDATE user_words SET
-              word = ?, part_of_speech = ?, syllables = ?, definition = ?,
+              word = ?, part_of_speech = ?, syllables = ?, definition = ?, definitions_json = ?,
               example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
               antonyms_json = ?, spelling_tip = ?, tags_json = ?, updated_at = ?
              WHERE id = ? AND user_id = ?`
@@ -1651,6 +1671,7 @@ export default {
               validated.value.partOfSpeech,
               validated.value.syllables,
               validated.value.definition,
+              JSON.stringify(validated.value.definitions),
               JSON.stringify(validated.value.exampleSentences),
               JSON.stringify(validated.value.distractors),
               JSON.stringify(validated.value.synonyms),

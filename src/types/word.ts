@@ -36,6 +36,7 @@ export interface WordEntry {
   partOfSpeech: PartOfSpeech;
   syllables: string;
   definition: string;
+  definitions: string[];
   exampleSentences: string[];
   distractors: string[];
   synonyms: string[];
@@ -53,6 +54,7 @@ export interface CommonWordEntry {
   partOfSpeech: PartOfSpeech;
   syllables: string;
   definition: string;
+  definitions: string[];
   exampleSentences: string[];
   distractors: string[];
   synonyms: string[];

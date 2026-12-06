@@ -8,6 +8,14 @@ export interface MeaningChoiceOption {
   sourceWord?: string;
 }
 
+export function getWordDefinitions(word: Pick<WordEntry, 'definition' | 'definitions'>): string[] {
+  const fromList = Array.isArray(word.definitions)
+    ? word.definitions.map((d) => d.trim()).filter(Boolean)
+    : [];
+  if (fromList.length > 0) return fromList;
+  return word.definition?.trim() ? [word.definition.trim()] : [];
+}
+
 function shuffleWithRng<T>(items: T[], rng: () => number): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i -= 1) {
@@ -15,6 +23,11 @@ function shuffleWithRng<T>(items: T[], rng: () => number): T[] {
     [arr[i], arr[j]] = [arr[j], arr[i]];
   }
   return arr;
+}
+
+function pickRandom<T>(items: T[], rng: () => number): T {
+  const idx = Math.min(items.length - 1, Math.floor(rng() * items.length));
+  return items[idx];
 }
 
 function isLikelySynonym(target: WordEntry, candidate: WordEntry): boolean {
@@ -28,19 +41,23 @@ function isLikelySynonym(target: WordEntry, candidate: WordEntry): boolean {
 
 /**
  * Builds 4 shuffled options for Meaning Mode:
- * - 1 true definition
+ * - 1 true definition picked randomly from the word's `definitions` (so the student
+ *   cannot memorise the visual shape of a single phrasing, and practices multiple senses)
  * - 0 to 2 definitions drawn from the user's OTHER unmastered words (`meaning.box < 3`),
  *   preferring matching part-of-speech and skipping synonyms so answers stay unambiguous
  * - Remaining distractor slots filled from the word's dedicated confusing distractors
- *   (falling back to other notebook definitions if fewer than 3 distractors exist).
+ *   (excluding ALL valid definitions of the target word).
  */
 export function buildMeaningChoices(
   word: WordEntry,
   allWords: WordEntry[],
   rng: () => number = Math.random
 ): MeaningChoiceOption[] {
-  const trueDef = word.definition.trim();
-  const seenDefs = new Set<string>([trueDef.toLowerCase()]);
+  const targetDefs = getWordDefinitions(word);
+  const chosenTrueDef = targetDefs.length > 0 ? pickRandom(targetDefs, rng) : '';
+
+  // Exclude EVERY valid definition of the target word from ever appearing as a distractor
+  const seenDefs = new Set<string>(targetDefs.map((d) => d.toLowerCase()));
   const distractors: MeaningChoiceOption[] = [];
 
   // Choose randomly between 0, 1, or 2 unmastered peer definitions
@@ -50,13 +67,13 @@ export function buildMeaningChoices(
     const eligibleUnmastered = allWords.filter((other) => {
       if (other.id === word.id) return false;
       if (other.progress.meaning.box >= 3) return false; // only unmastered words
-      const def = other.definition.trim();
-      if (!def || seenDefs.has(def.toLowerCase())) return false;
+      const peerDefs = getWordDefinitions(other);
+      if (peerDefs.length === 0) return false;
+      if (peerDefs.every((d) => seenDefs.has(d.toLowerCase()))) return false;
       if (isLikelySynonym(word, other)) return false;
       return true;
     });
 
-    // Prefer same part of speech for fair grammatical confusion, then any other unmastered word
     const samePos = shuffleWithRng(
       eligibleUnmastered.filter(
         (w) => word.partOfSpeech !== 'other' && w.partOfSpeech === word.partOfSpeech
@@ -73,8 +90,11 @@ export function buildMeaningChoices(
     const prioritizedPeers = [...samePos, ...otherPos];
     for (const peer of prioritizedPeers) {
       if (distractors.length >= targetUnmasteredCount) break;
-      const def = peer.definition.trim();
-      if (seenDefs.has(def.toLowerCase())) continue;
+      const availablePeerDefs = getWordDefinitions(peer).filter(
+        (d) => !seenDefs.has(d.toLowerCase())
+      );
+      if (availablePeerDefs.length === 0) continue;
+      const def = pickRandom(availablePeerDefs, rng);
       seenDefs.add(def.toLowerCase());
       distractors.push({
         id: `peer_${peer.id}`,
@@ -104,15 +124,16 @@ export function buildMeaningChoices(
       allWords.filter(
         (other) =>
           other.id !== word.id &&
-          other.definition.trim() &&
+          getWordDefinitions(other).length > 0 &&
           !isLikelySynonym(word, other)
       ),
       rng
     );
     for (const peer of fallbackPeers) {
       if (distractors.length >= 3) break;
-      const def = peer.definition.trim();
-      if (seenDefs.has(def.toLowerCase())) continue;
+      const available = getWordDefinitions(peer).filter((d) => !seenDefs.has(d.toLowerCase()));
+      if (available.length === 0) continue;
+      const def = pickRandom(available, rng);
       seenDefs.add(def.toLowerCase());
       distractors.push({
         id: `fb_${peer.id}`,
@@ -124,7 +145,7 @@ export function buildMeaningChoices(
   }
 
   const combined: MeaningChoiceOption[] = [
-    { id: 'correct', text: trueDef, isCorrect: true },
+    { id: 'correct', text: chosenTrueDef, isCorrect: true },
     ...distractors.slice(0, 3),
   ];
 

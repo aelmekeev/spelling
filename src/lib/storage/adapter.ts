@@ -175,7 +175,16 @@ export async function listWords(settings: AppSettings): Promise<WordEntry[]> {
   if (settings.backendMode === 'remote-server') {
     return remoteListWords({ serverUrl: settings.serverUrl });
   }
-  return idbGetAllWords();
+  const rows = await idbGetAllWords();
+  return rows.map((w) => ({
+    ...w,
+    definitions:
+      Array.isArray(w.definitions) && w.definitions.length > 0
+        ? w.definitions
+        : w.definition
+          ? [w.definition]
+          : [],
+  }));
 }
 
 export async function fetchUserStats(
@@ -235,6 +244,7 @@ export async function saveWord(
     partOfSpeech: checked.value.partOfSpeech,
     syllables: checked.value.syllables,
     definition: checked.value.definition,
+    definitions: checked.value.definitions,
     exampleSentences: checked.value.exampleSentences,
     distractors: checked.value.distractors,
     synonyms: checked.value.synonyms,

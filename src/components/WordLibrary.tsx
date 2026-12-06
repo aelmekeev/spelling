@@ -110,6 +110,7 @@ export function WordLibrary({
           partOfSpeech: 'other',
           syllables: '',
           definition: '',
+          definitions: [],
           exampleSentences: [],
           distractors: [],
           synonyms: [],
@@ -356,6 +357,9 @@ export function WordLibrary({
                   <div className="word-row-badges">
                     <span className={`badge ${badgeClassFor(spLabel)}`}>Spelling: {spLabel}</span>
                     <span className={`badge ${badgeClassFor(mnLabel)}`}>Meaning: {mnLabel}</span>
+                    {(w.definitions?.length ?? 0) > 1 ? (
+                      <span className="badge">{w.definitions.length} descriptions</span>
+                    ) : null}
                     {w.distractors.length < 3 ? (
                       <span className="badge">Needs distractors</span>
                     ) : null}

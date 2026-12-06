@@ -40,6 +40,7 @@ export const LIMITS = {
   maxAudioDecodedBytes: 2.5 * 1024 * 1024,
   maxWordLength: 64,
   maxDefinitionLength: 280,
+  maxDefinitions: 4,
   maxSentenceLength: 240,
   maxSentences: 4,
   maxDistractorLength: 240,
@@ -63,6 +64,7 @@ export interface ValidatedWordInput {
   partOfSpeech: PartOfSpeech;
   syllables: string;
   definition: string;
+  definitions: string[];
   exampleSentences: string[];
   distractors: string[];
   synonyms: string[];
@@ -76,6 +78,7 @@ export interface ValidatedEnrichment {
   partOfSpeech: PartOfSpeech;
   syllables: string;
   definition: string;
+  definitions: string[];
   exampleSentences: string[];
   distractors: string[];
   synonyms: string[];
@@ -211,7 +214,23 @@ export function validateWordPayload(raw: unknown): ValidationResult<ValidatedWor
 
   const syllables = sanitizePlainText(obj.syllables ?? '', LIMITS.maxWordLength + 16)
     .replace(/[^a-zA-Z\p{L}\s'·-]/gu, '');
-  const definition = sanitizePlainText(obj.definition ?? '', LIMITS.maxDefinitionLength);
+  const rawDefs = sanitizeStringList(
+    obj.definitions,
+    LIMITS.maxDefinitions,
+    LIMITS.maxDefinitionLength
+  );
+  const singleDef = sanitizePlainText(obj.definition ?? '', LIMITS.maxDefinitionLength);
+  const definitions =
+    rawDefs.length > 0
+      ? singleDef && !rawDefs.some((d) => d.toLowerCase() === singleDef.toLowerCase())
+        ? [singleDef, ...rawDefs].slice(0, LIMITS.maxDefinitions)
+        : rawDefs
+      : singleDef
+        ? [singleDef]
+        : [];
+  const definition = definitions[0] ?? '';
+  const defLowerSet = new Set(definitions.map((d) => d.toLowerCase()));
+
   const exampleSentences = sanitizeStringList(
     obj.exampleSentences,
     LIMITS.maxSentences,
@@ -221,7 +240,7 @@ export function validateWordPayload(raw: unknown): ValidationResult<ValidatedWor
     obj.distractors,
     LIMITS.maxDistractors,
     LIMITS.maxDistractorLength
-  ).filter((d) => d.toLowerCase() !== definition.toLowerCase());
+  ).filter((d) => !defLowerSet.has(d.toLowerCase()));
   const synonyms = sanitizeStringList(
     obj.synonyms,
     LIMITS.maxSynonyms,
@@ -243,6 +262,7 @@ export function validateWordPayload(raw: unknown): ValidationResult<ValidatedWor
       partOfSpeech: normalizePartOfSpeech(obj.partOfSpeech),
       syllables,
       definition,
+      definitions,
       exampleSentences,
       distractors,
       synonyms,
@@ -427,8 +447,24 @@ export function validateEnrichmentResponse(
 
   const candidateWord = validateWordText(obj.word);
   const word = candidateWord.ok ? candidateWord.value : fallbackWord;
-  const definition = sanitizePlainText(obj.definition, LIMITS.maxDefinitionLength);
-  if (!definition || NONSENSE_DEF_PATTERN.test(definition)) {
+  const rawDefs = sanitizeStringList(
+    obj.definitions,
+    LIMITS.maxDefinitions,
+    LIMITS.maxDefinitionLength
+  );
+  const singleDef = sanitizePlainText(obj.definition ?? '', LIMITS.maxDefinitionLength);
+  const definitions = (
+    rawDefs.length > 0
+      ? singleDef && !rawDefs.some((d) => d.toLowerCase() === singleDef.toLowerCase())
+        ? [singleDef, ...rawDefs].slice(0, LIMITS.maxDefinitions)
+        : rawDefs
+      : singleDef
+        ? [singleDef]
+        : []
+  ).filter((d) => !NONSENSE_DEF_PATTERN.test(d));
+  const definition = definitions[0] ?? '';
+
+  if (!definition) {
     return {
       ok: false,
       invalidWord: true,
@@ -436,6 +472,7 @@ export function validateEnrichmentResponse(
       error: `“${fallbackWord}” does not appear to be a real English word and was not added.`,
     };
   }
+  const defLowerSet = new Set(definitions.map((d) => d.toLowerCase()));
   const exampleSentences = sanitizeStringList(
     obj.exampleSentences,
     LIMITS.maxSentences,
@@ -445,7 +482,7 @@ export function validateEnrichmentResponse(
     obj.distractors,
     LIMITS.maxDistractors,
     LIMITS.maxDistractorLength
-  ).filter((d) => d.toLowerCase() !== definition.toLowerCase());
+  ).filter((d) => !defLowerSet.has(d.toLowerCase()));
 
   return {
     ok: true,
@@ -454,6 +491,7 @@ export function validateEnrichmentResponse(
       partOfSpeech: normalizePartOfSpeech(obj.partOfSpeech),
       syllables: sanitizePlainText(obj.syllables ?? '', LIMITS.maxWordLength + 16),
       definition,
+      definitions,
       exampleSentences,
       distractors,
       synonyms: sanitizeStringList(obj.synonyms, LIMITS.maxSynonyms, LIMITS.maxSynonymLength),
