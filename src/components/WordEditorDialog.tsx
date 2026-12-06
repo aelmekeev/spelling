@@ -6,21 +6,33 @@ import {
   type PartOfSpeech,
   type ValidatedWordInput,
 } from '../../shared/validation.ts';
-import { enrichWordWithAi, isAiAvailable } from '../lib/storage/adapter.ts';
-import type { AppSettings, WordEntry } from '../types/word.ts';
+import {
+  enrichWordWithAi,
+  flagCommonWord,
+  isAiAvailable,
+  lookupCommonWord,
+} from '../lib/storage/adapter.ts';
+import type { AppSettings, CommonWordEntry, WordEntry } from '../types/word.ts';
 import { ModalDialog } from './ModalDialog.tsx';
 
 interface WordEditorDialogProps {
   open: boolean;
   editingWord: WordEntry | null;
+  prepopulatedCommon?: CommonWordEntry | null;
+  commonMode?: boolean;
   settings: AppSettings;
   onClose: () => void;
-  onSave: (input: ValidatedWordInput, existing?: WordEntry) => Promise<void>;
+  onSave: (
+    input: ValidatedWordInput & { commonWordId?: string },
+    existing?: WordEntry
+  ) => Promise<void>;
 }
 
 export function WordEditorDialog({
   open,
   editingWord,
+  prepopulatedCommon = null,
+  commonMode = false,
   settings,
   onClose,
   onSave,
@@ -37,17 +49,43 @@ export function WordEditorDialog({
   const [spellingTip, setSpellingTip] = useState('');
   const [tagsText, setTagsText] = useState('');
 
+  const [matchedCommon, setMatchedCommon] = useState<CommonWordEntry | null>(null);
+  const [showFlagBox, setShowFlagBox] = useState(false);
+  const [flagReason, setFlagReason] = useState('');
+  const [flagDone, setFlagDone] = useState(false);
+  const [flagBusy, setFlagBusy] = useState(false);
+
   const [aiBusy, setAiBusy] = useState(false);
+  const [lookupBusy, setLookupBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const aiReady = isAiAvailable(settings);
+  const isRemote = settings.backendMode === 'remote-server';
+
+  const applyCommonMatch = (match: CommonWordEntry) => {
+    setMatchedCommon(match);
+    setWord(match.word);
+    setPartOfSpeech(match.partOfSpeech);
+    setSyllables(match.syllables);
+    setDefinition(match.definition);
+    setSentencesText(match.exampleSentences.join('\n'));
+    setDistractorsText(match.distractors.join('\n'));
+    setSynonymsText(match.synonyms.join(', '));
+    setAntonymsText(match.antonyms.join(', '));
+    setSpellingTip(match.spellingTip);
+  };
 
   useEffect(() => {
     if (!open) return;
     setError(null);
     setContextNote('');
+    setShowFlagBox(false);
+    setFlagReason('');
+    setFlagDone(false);
+
     if (editingWord) {
+      setMatchedCommon(null);
       setWord(editingWord.word);
       setPartOfSpeech(editingWord.partOfSpeech);
       setSyllables(editingWord.syllables);
@@ -58,7 +96,11 @@ export function WordEditorDialog({
       setAntonymsText(editingWord.antonyms.join(', '));
       setSpellingTip(editingWord.spellingTip);
       setTagsText(editingWord.tags.join(', '));
+    } else if (prepopulatedCommon) {
+      applyCommonMatch(prepopulatedCommon);
+      setTagsText('');
     } else {
+      setMatchedCommon(null);
       setWord('');
       setPartOfSpeech('other');
       setSyllables('');
@@ -70,15 +112,31 @@ export function WordEditorDialog({
       setSpellingTip('');
       setTagsText('');
     }
-  }, [open, editingWord]);
+  }, [open, editingWord, prepopulatedCommon]);
 
-  const handleAutoFill = async () => {
+  const handleLookupOrAutoFill = async (forceGemini = false) => {
     setError(null);
     const check = validateWordText(word);
     if (!check.ok) {
       setError(check.error);
       return;
     }
+
+    // For normal users adding a word in shared-server mode, check Common DB first unless forcing Gemini regenerate
+    if (!forceGemini && !commonMode && !editingWord && isRemote && !matchedCommon) {
+      setLookupBusy(true);
+      try {
+        const found = await lookupCommonWord(settings, check.value);
+        if (found) {
+          applyCommonMatch(found);
+          setLookupBusy(false);
+          return;
+        }
+      } finally {
+        setLookupBusy(false);
+      }
+    }
+
     setAiBusy(true);
     try {
       const data = await enrichWordWithAi(settings, check.value, contextNote);
@@ -95,6 +153,25 @@ export function WordEditorDialog({
       setError(err instanceof Error ? err.message : 'Auto-fill failed.');
     } finally {
       setAiBusy(false);
+    }
+  };
+
+  const handleFlagCommon = async () => {
+    if (!matchedCommon) return;
+    setFlagBusy(true);
+    setError(null);
+    try {
+      await flagCommonWord(
+        settings,
+        matchedCommon.id,
+        flagReason.trim() || 'Definition or options look inaccurate'
+      );
+      setFlagDone(true);
+      setShowFlagBox(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not flag word.');
+    } finally {
+      setFlagBusy(false);
     }
   };
 
@@ -122,7 +199,7 @@ export function WordEditorDialog({
       synonyms: splitCommas(synonymsText),
       antonyms: splitCommas(antonymsText),
       spellingTip,
-      tags: splitCommas(tagsText),
+      tags: commonMode ? [] : splitCommas(tagsText),
     };
 
     const checked = validateWordPayload(candidate);
@@ -133,7 +210,13 @@ export function WordEditorDialog({
 
     setSaving(true);
     try {
-      await onSave(checked.value, editingWord ?? undefined);
+      await onSave(
+        {
+          ...checked.value,
+          commonWordId: matchedCommon?.id,
+        },
+        editingWord ?? undefined
+      );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save word.');
@@ -142,10 +225,30 @@ export function WordEditorDialog({
     }
   };
 
+  const dialogTitle = commonMode
+    ? editingWord
+      ? `Edit common word “${editingWord.word}”`
+      : 'Add to common word database'
+    : editingWord
+      ? `Edit “${editingWord.word}”`
+      : matchedCommon
+        ? `Review & approve “${matchedCommon.word}”`
+        : 'Add a new word';
+
+  const saveLabel = saving
+    ? 'Saving…'
+    : commonMode
+      ? editingWord
+        ? 'Save & mark curated'
+        : 'Add to common database'
+      : matchedCommon && !editingWord
+        ? 'Approve & add to my list'
+        : 'Save word';
+
   return (
     <ModalDialog
       open={open}
-      title={editingWord ? `Edit “${editingWord.word}”` : 'Add a new word'}
+      title={dialogTitle}
       onClose={onClose}
       lightDismiss={false}
       footer={
@@ -156,10 +259,10 @@ export function WordEditorDialog({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={saving || aiBusy}
+            disabled={saving || aiBusy || lookupBusy}
             onClick={() => void handleSave()}
           >
-            {saving ? 'Saving…' : 'Save word'}
+            {saveLabel}
           </button>
         </>
       }
@@ -167,6 +270,71 @@ export function WordEditorDialog({
       {error ? (
         <div className="inline-banner inline-banner-error" role="alert">
           {error}
+        </div>
+      ) : null}
+
+      {matchedCommon && !commonMode ? (
+        <div className="inline-banner inline-banner-info" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div>
+            <strong>Pre-filled from the shared wordbook</strong> (
+            {matchedCommon.curatedByAdmin
+              ? 'Admin curated'
+              : `added by ${matchedCommon.createdBy}`}
+            ). Review the details below and click <strong>Approve &amp; add to my list</strong>.
+          </div>
+
+          {flagDone ? (
+            <div style={{ color: 'var(--warn)', fontWeight: 600 }}>
+              Flagged for Admin attention. You can regenerate fresh fields with Gemini below before
+              saving to your personal list.
+            </div>
+          ) : (
+            <div className="toolbar-group">
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setShowFlagBox((v) => !v)}
+              >
+                {showFlagBox ? 'Cancel flag' : 'Flag for admin attention'}
+              </button>
+              {aiReady ? (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-soft"
+                  disabled={aiBusy}
+                  onClick={() => void handleLookupOrAutoFill(true)}
+                >
+                  {aiBusy ? 'Regenerating…' : 'Regenerate with Gemini'}
+                </button>
+              ) : null}
+            </div>
+          )}
+
+          {showFlagBox ? (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <label htmlFor="flag-reason" className="visually-hidden">
+                Reason for flagging
+              </label>
+              <input
+                id="flag-reason"
+                type="text"
+                className="text-input"
+                style={{ flex: 1, minWidth: 200 }}
+                value={flagReason}
+                onChange={(e) => setFlagReason(e.target.value)}
+                placeholder="What looks wrong? (e.g. American spelling, wrong meaning)"
+                maxLength={160}
+              />
+              <button
+                type="button"
+                className="btn btn-sm btn-danger"
+                disabled={flagBusy}
+                onClick={() => void handleFlagCommon()}
+              >
+                {flagBusy ? 'Flagging…' : 'Send flag to Admin'}
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -204,17 +372,35 @@ export function WordEditorDialog({
         </div>
       </div>
 
-      <div>
-        <button
-          type="button"
-          className="btn btn-soft"
-          disabled={!aiReady || aiBusy || !word.trim()}
-          onClick={() => void handleAutoFill()}
-        >
-          {aiBusy ? 'Generating with Gemini…' : 'Auto-fill with Gemini'}
-        </button>
+      <div className="toolbar-group">
+        {!matchedCommon ? (
+          <button
+            type="button"
+            className="btn btn-soft"
+            disabled={(!aiReady && !isRemote) || aiBusy || lookupBusy || !word.trim()}
+            onClick={() => void handleLookupOrAutoFill(false)}
+          >
+            {lookupBusy
+              ? 'Checking shared wordbook…'
+              : aiBusy
+                ? 'Generating with Gemini…'
+                : isRemote && !commonMode && !editingWord
+                  ? 'Lookup or auto-fill'
+                  : 'Auto-fill with Gemini'}
+          </button>
+        ) : null}
+        {commonMode && editingWord && aiReady ? (
+          <button
+            type="button"
+            className="btn btn-soft"
+            disabled={aiBusy || !word.trim()}
+            onClick={() => void handleLookupOrAutoFill(true)}
+          >
+            {aiBusy ? 'Regenerating…' : 'Regenerate with Gemini'}
+          </button>
+        ) : null}
         {!aiReady ? (
-          <span className="field-hint" style={{ marginLeft: 10 }}>
+          <span className="field-hint">
             Configure Gemini in Settings to enable auto-fill.
           </span>
         ) : null}
@@ -337,19 +523,21 @@ export function WordEditorDialog({
         </div>
       </div>
 
-      <div className="field-group">
-        <label htmlFor="ed-tags" className="field-label">
-          Tags / Lists (comma-separated)
-        </label>
-        <input
-          id="ed-tags"
-          type="text"
-          className="text-input"
-          value={tagsText}
-          onChange={(e) => setTagsText(e.target.value)}
-          placeholder="e.g. Week 5, From Book, Silent Letters"
-        />
-      </div>
+      {!commonMode ? (
+        <div className="field-group">
+          <label htmlFor="ed-tags" className="field-label">
+            Tags / Lists (comma-separated)
+          </label>
+          <input
+            id="ed-tags"
+            type="text"
+            className="text-input"
+            value={tagsText}
+            onChange={(e) => setTagsText(e.target.value)}
+            placeholder="e.g. Week 5, From Book, Silent Letters"
+          />
+        </div>
+      ) : null}
     </ModalDialog>
   );
 }

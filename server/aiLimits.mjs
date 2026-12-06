@@ -29,6 +29,10 @@ export function loadServerAiLimits(rootDir) {
 
   return {
     enabled: !envDisabled && fileCfg.enabled !== false,
+    maxNewUsersPerDay: Math.max(
+      1,
+      Math.min(50, posNum(process.env.MAX_NEW_USERS_PER_DAY ?? fileCfg.maxNewUsersPerDay, 3))
+    ),
     burstWindowMinutes: Math.max(1, posNum(fileCfg.burstWindowMinutes, 10)),
     maxRequestsPerBurstWindow: posNum(
       process.env.AI_RATE_LIMIT_PER_10M ?? fileCfg.maxRequestsPerBurstWindow,

@@ -1,23 +1,28 @@
 import type {
+  ExplainVerdict,
   GeminiVoice,
   ValidatedEnrichment,
   ValidatedExplainResult,
   ValidatedWordInput,
   WordProgressInput,
 } from '../../../shared/validation.ts';
-import type { WordEntry } from '../../types/word.ts';
+import type {
+  AdminUserSummary,
+  AuthUser,
+  CommonWordEntry,
+  UserStats,
+  WordEntry,
+} from '../../types/word.ts';
+import { getActiveAuthToken } from './session.ts';
 
 export interface RemoteClientConfig {
   serverUrl: string;
-  passcode: string;
+  token?: string;
 }
 
 function normalizeBaseUrl(serverUrl: string): string {
   const trimmed = serverUrl.trim();
-  if (!trimmed) {
-    // Same-origin mode (when frontend is served directly by the local Node server)
-    return '';
-  }
+  if (!trimmed) return '';
   return trimmed.replace(/\/+$/, '');
 }
 
@@ -36,8 +41,9 @@ async function remoteFetch(
   if (!headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
   }
-  if (config.passcode.trim()) {
-    headers.set('Authorization', `Bearer ${config.passcode.trim()}`);
+  const token = (config.token ?? getActiveAuthToken()).trim();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
 
   try {
@@ -54,7 +60,9 @@ async function remoteFetch(
       } catch {
         // Ignore parse error
       }
-      throw new Error(msg);
+      const error = new Error(msg) as Error & { status?: number };
+      error.status = res.status;
+      throw error;
     }
     return res;
   } catch (err) {
@@ -67,13 +75,119 @@ async function remoteFetch(
   }
 }
 
-export async function remoteHealthCheck(
-  config: RemoteClientConfig
-): Promise<{ ok: boolean; aiConfigured: boolean }> {
+// Health & Auth
+export async function remoteHealthCheck(config: RemoteClientConfig): Promise<{
+  ok: boolean;
+  aiConfigured: boolean;
+  adminConfigured?: boolean;
+  inviteRequired?: boolean;
+}> {
   const res = await remoteFetch(config, '/api/health', { method: 'GET' }, 8000);
-  return (await res.json()) as { ok: boolean; aiConfigured: boolean };
+  return (await res.json()) as {
+    ok: boolean;
+    aiConfigured: boolean;
+    adminConfigured?: boolean;
+    inviteRequired?: boolean;
+  };
 }
 
+export async function remoteGetAuthConfig(config: RemoteClientConfig): Promise<{
+  inviteRequired: boolean;
+  maxNewUsersPerDay: number;
+  remainingSignupsToday: number;
+}> {
+  const res = await remoteFetch(config, '/api/auth/config', { method: 'GET' }, 8000);
+  return (await res.json()) as {
+    inviteRequired: boolean;
+    maxNewUsersPerDay: number;
+    remainingSignupsToday: number;
+  };
+}
+
+export async function remoteRegister(
+  config: RemoteClientConfig,
+  body: { username: string; pin: string; inviteCode?: string }
+): Promise<{ token: string; user: AuthUser }> {
+  const res = await remoteFetch(config, '/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  return (await res.json()) as { token: string; user: AuthUser };
+}
+
+export async function remoteLogin(
+  config: RemoteClientConfig,
+  body: { username: string; pin: string }
+): Promise<{ token: string; user: AuthUser }> {
+  const res = await remoteFetch(config, '/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  return (await res.json()) as { token: string; user: AuthUser };
+}
+
+export async function remoteGetMe(config: RemoteClientConfig): Promise<{ user: AuthUser }> {
+  const res = await remoteFetch(config, '/api/auth/me', { method: 'GET' }, 8000);
+  return (await res.json()) as { user: AuthUser };
+}
+
+// Common Word Database
+export async function remoteLookupCommonWord(
+  config: RemoteClientConfig,
+  word: string
+): Promise<CommonWordEntry | null> {
+  const res = await remoteFetch(
+    config,
+    `/api/common-words/lookup?word=${encodeURIComponent(word)}`,
+    { method: 'GET' },
+    10000
+  );
+  const data = (await res.json()) as { match: CommonWordEntry | null };
+  return data.match ?? null;
+}
+
+export async function remoteFlagCommonWord(
+  config: RemoteClientConfig,
+  id: string,
+  reason: string
+): Promise<{ flagged: boolean; previewOnly?: boolean }> {
+  const res = await remoteFetch(config, `/api/common-words/${encodeURIComponent(id)}/flag`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+  return (await res.json()) as { flagged: boolean; previewOnly?: boolean };
+}
+
+export async function remoteListCommonWords(
+  config: RemoteClientConfig
+): Promise<CommonWordEntry[]> {
+  const res = await remoteFetch(config, '/api/common-words', { method: 'GET' });
+  const data = (await res.json()) as { words: CommonWordEntry[] };
+  return Array.isArray(data.words) ? data.words : [];
+}
+
+export async function remoteSaveCommonWord(
+  config: RemoteClientConfig,
+  input: ValidatedWordInput,
+  existingId?: string
+): Promise<CommonWordEntry> {
+  const path = existingId
+    ? `/api/common-words/${encodeURIComponent(existingId)}`
+    : '/api/common-words';
+  const method = existingId ? 'PUT' : 'POST';
+  const res = await remoteFetch(config, path, { method, body: JSON.stringify(input) });
+  const data = (await res.json()) as { word: CommonWordEntry };
+  return data.word;
+}
+
+export async function remoteDeleteCommonWord(
+  config: RemoteClientConfig,
+  id: string
+): Promise<void> {
+  await remoteFetch(config, `/api/common-words/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+// User Notebook & Statistics
 export async function remoteListWords(config: RemoteClientConfig): Promise<WordEntry[]> {
   const res = await remoteFetch(config, '/api/words', { method: 'GET' });
   const data = (await res.json()) as { words: WordEntry[] };
@@ -82,41 +196,113 @@ export async function remoteListWords(config: RemoteClientConfig): Promise<WordE
 
 export async function remoteSaveWord(
   config: RemoteClientConfig,
-  input: ValidatedWordInput,
+  input: ValidatedWordInput & { commonWordId?: string },
   existingId?: string
-): Promise<WordEntry> {
+): Promise<{ word: WordEntry; previewOnly?: boolean }> {
   const path = existingId ? `/api/words/${encodeURIComponent(existingId)}` : '/api/words';
   const method = existingId ? 'PUT' : 'POST';
   const res = await remoteFetch(config, path, {
     method,
     body: JSON.stringify(input),
   });
-  const data = (await res.json()) as { word: WordEntry };
-  return data.word;
+  return (await res.json()) as { word: WordEntry; previewOnly?: boolean };
 }
 
 export async function remoteUpdateProgress(
   config: RemoteClientConfig,
   id: string,
-  progress: WordProgressInput
-): Promise<WordEntry> {
+  progress: WordProgressInput,
+  event?: { mode: 'spelling' | 'meaning' | 'explain'; outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict }
+): Promise<{ word: WordEntry; previewOnly?: boolean }> {
   const res = await remoteFetch(config, `/api/words/${encodeURIComponent(id)}/progress`, {
     method: 'PATCH',
-    body: JSON.stringify({ progress }),
+    body: JSON.stringify({ progress, event }),
   });
-  const data = (await res.json()) as { word: WordEntry };
-  return data.word;
+  return (await res.json()) as { word: WordEntry; previewOnly?: boolean };
 }
 
 export async function remoteDeleteWord(
   config: RemoteClientConfig,
   id: string
+): Promise<{ previewOnly?: boolean }> {
+  const res = await remoteFetch(config, `/api/words/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  return (await res.json()) as { previewOnly?: boolean };
+}
+
+export async function remoteGetStats(config: RemoteClientConfig): Promise<UserStats> {
+  const res = await remoteFetch(config, '/api/stats', { method: 'GET' });
+  const data = (await res.json()) as { stats: UserStats };
+  return data.stats;
+}
+
+// Admin Endpoints
+export async function remoteAdminListUsers(config: RemoteClientConfig): Promise<{
+  users: AdminUserSummary[];
+  flaggedCommonWordsCount: number;
+  maxNewUsersPerDay: number;
+  remainingSignupsToday: number;
+}> {
+  const res = await remoteFetch(config, '/api/admin/users', { method: 'GET' });
+  return (await res.json()) as {
+    users: AdminUserSummary[];
+    flaggedCommonWordsCount: number;
+    maxNewUsersPerDay: number;
+    remainingSignupsToday: number;
+  };
+}
+
+export async function remoteAdminGetUserStats(
+  config: RemoteClientConfig,
+  userId: string
+): Promise<{
+  user: { id: string; username: string; createdAt: string; lastLoginAt?: string };
+  stats: UserStats;
+}> {
+  const res = await remoteFetch(
+    config,
+    `/api/admin/users/${encodeURIComponent(userId)}/stats`,
+    { method: 'GET' }
+  );
+  return (await res.json()) as {
+    user: { id: string; username: string; createdAt: string; lastLoginAt?: string };
+    stats: UserStats;
+  };
+}
+
+export async function remoteAdminStartPreview(
+  config: RemoteClientConfig,
+  userId: string
+): Promise<{ token: string; user: AuthUser }> {
+  const res = await remoteFetch(config, '/api/admin/preview', {
+    method: 'POST',
+    body: JSON.stringify({ userId }),
+  });
+  return (await res.json()) as { token: string; user: AuthUser };
+}
+
+export async function remoteAdminResetUserPin(
+  config: RemoteClientConfig,
+  userId: string,
+  pin: string
 ): Promise<void> {
-  await remoteFetch(config, `/api/words/${encodeURIComponent(id)}`, {
+  await remoteFetch(config, `/api/admin/users/${encodeURIComponent(userId)}/reset-pin`, {
+    method: 'POST',
+    body: JSON.stringify({ pin }),
+  });
+}
+
+export async function remoteAdminDeleteUser(
+  config: RemoteClientConfig,
+  userId: string
+): Promise<void> {
+  await remoteFetch(config, `/api/admin/users/${encodeURIComponent(userId)}`, {
     method: 'DELETE',
   });
 }
 
+// AI Endpoints
 export async function remoteEnrichWord(
   config: RemoteClientConfig,
   word: string,

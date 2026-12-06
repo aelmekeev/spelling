@@ -45,7 +45,10 @@ npx wrangler d1 execute wordbook-11plus --remote --file=./schema.sql
 # 2. Set your allowed frontend origin in worker/wrangler.toml (e.g. https://<user>.github.io)
 # 3. Store secrets securely (never committed to git)
 npx wrangler secret put GEMINI_API_KEY
-npx wrangler secret put APP_PASSCODE
+npx wrangler secret put ADMIN_USERNAME
+npx wrangler secret put ADMIN_PIN
+npx wrangler secret put SESSION_SECRET
+npx wrangler secret put FAMILY_INVITE_CODE   # optional, protects public signups
 
 # 4. Deploy
 npx wrangler deploy
@@ -59,7 +62,7 @@ npm run build
 
 Publish the `dist/` folder via GitHub Pages (the build uses relative paths `./`, so it works cleanly at `https://<user>.github.io/<repo>/`).
 
-Then open the app on each device → **Settings** → choose **Shared server**, paste your Worker URL and family passcode, and tap **Test connection**.
+Then open the app on each device → **Settings** → choose **Shared server**, paste your Worker URL, and sign in with your Admin credentials or create a student account (username + 5-digit PIN).
 
 ---
 
@@ -69,7 +72,7 @@ Runs with zero extra runtime dependencies using Node 22's built-in SQLite (`data
 
 ```bash
 cp .env.example .env
-# Edit .env to add your GEMINI_API_KEY (and optional APP_PASSCODE)
+# Edit .env to add GEMINI_API_KEY, ADMIN_USERNAME, ADMIN_PIN (and optional FAMILY_INVITE_CODE)
 
 npm run build
 npm run server
@@ -107,7 +110,8 @@ All Gemini API usage caps are configured strictly in config files (never editabl
 
 ## Security Notes (Cloudflare Worker & Local Server)
 
-- **Fail-closed auth**: The Cloudflare Worker refuses all requests unless `APP_PASSCODE` is set and verified via constant-time HMAC comparison.
+- **User & Admin Auth**: Admin credentials (`ADMIN_USERNAME` + `ADMIN_PIN`) live strictly in backend secrets; normal users register with a username + 5-digit PIN hashed with per-user salted PBKDF2-SHA256 (100,000 iterations), capped at **3 new users per UTC day**, with optional `FAMILY_INVITE_CODE` and 15-minute login brute-force throttling.
+- **Read-Only Admin Preview**: Admin impersonation tokens carry `role: 'admin_preview', readOnly: true`; the backend enforces zero DB writes on every mutating endpoint while letting Admin test sessions end-to-end.
 - **Strict CORS allowlist**: Only exact origins listed in `ALLOWED_ORIGINS` are permitted (never `*`).
 - **Input & payload limits**: Strict character/length validation on words, tags, and JSON fields; bounded body sizes (64 KB JSON, 2.5 MB audio) enforced while streaming; MIME allowlist for voice uploads.
 - **Prompt-injection defence**: User inputs are wrapped in explicit data delimiters, Gemini is constrained to strict JSON Schemas, and all AI outputs are re-validated before storage or display.

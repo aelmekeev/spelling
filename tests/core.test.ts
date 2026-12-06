@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  hashPin,
+  isReservedUsername,
+  signSessionToken,
+  validateFiveDigitPin,
+  validateUsername,
+  verifyPin,
+  verifySessionToken,
+} from '../shared/auth.ts';
+import {
   applyUsageToBucket,
   checkAiBudget,
   emptyBucket,
@@ -240,5 +249,55 @@ describe('Gemini AI usage limits & cost protection', () => {
     expect(updated.ttsRequests).toBe(1);
     expect(updated.inputTokens).toBe(1000);
     expect(updated.estimatedCostUsd).toBe(cost);
+  });
+});
+
+describe('multi-user auth, PIN hashing & session tokens', () => {
+  it('validates usernames, reserved names, and 5-digit PINs strictly', () => {
+    expect(validateUsername('maya_11').ok).toBe(true);
+    expect(validateUsername('ab').ok).toBe(false);
+    expect(validateUsername('bad name!').ok).toBe(false);
+    expect(isReservedUsername('Admin', 'parent')).toBe(true);
+    expect(isReservedUsername('parent', 'parent')).toBe(true);
+    expect(isReservedUsername('maya', 'parent')).toBe(false);
+
+    expect(validateFiveDigitPin('48291')).toEqual({ ok: true, value: '48291' });
+    expect(validateFiveDigitPin('1234').ok).toBe(false);
+    expect(validateFiveDigitPin('1234a').ok).toBe(false);
+  });
+
+  it('hashes and verifies 5-digit PINs with salted PBKDF2-SHA256', async () => {
+    const { saltHex, hashHex } = await hashPin('48291');
+    expect(saltHex.length).toBe(32);
+    expect(hashHex.length).toBe(64);
+    expect(await verifyPin('48291', saltHex, hashHex)).toBe(true);
+    expect(await verifyPin('48292', saltHex, hashHex)).toBe(false);
+  });
+
+  it('signs and verifies HMAC session tokens and rejects tampered or expired tokens', async () => {
+    const secret = 'test-session-secret-0123456789abcdef';
+    const nowSec = Math.floor(Date.now() / 1000);
+    const token = await signSessionToken(
+      {
+        sub: 'u_1234',
+        username: 'maya',
+        role: 'admin_preview',
+        readOnly: true,
+        adminUsername: 'admin',
+        exp: nowSec + 3600,
+      },
+      secret
+    );
+    const verified = await verifySessionToken(token, secret, nowSec);
+    expect(verified?.sub).toBe('u_1234');
+    expect(verified?.role).toBe('admin_preview');
+    expect(verified?.readOnly).toBe(true);
+
+    // Tampered token must fail
+    const tampered = token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a');
+    expect(await verifySessionToken(tampered, secret, nowSec)).toBeNull();
+
+    // Expired token must fail
+    expect(await verifySessionToken(token, secret, nowSec + 4000)).toBeNull();
   });
 });

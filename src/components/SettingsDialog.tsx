@@ -43,13 +43,12 @@ export function SettingsDialog({ open, settings, onClose, onSave }: SettingsDial
     try {
       const res = await remoteHealthCheck({
         serverUrl: draft.serverUrl,
-        passcode: draft.serverPasscode,
       });
       setTestState({
         kind: 'ok',
         msg: res.aiConfigured
-          ? 'Connected! Word sync and Gemini AI proxy are ready.'
-          : 'Connected for word sync, but GEMINI_API_KEY is not set on the server yet.',
+          ? 'Connected! User accounts, shared wordbook, and Gemini AI proxy are ready.'
+          : 'Connected! User accounts & sync ready (GEMINI_API_KEY not set on server yet).',
       });
     } catch (err) {
       setTestState({
@@ -276,21 +275,10 @@ export function SettingsDialog({ open, settings, onClose, onSave }: SettingsDial
                 onChange={(e) => update('serverUrl', e.target.value)}
                 placeholder="https://wordbook-worker.yourname.workers.dev (leave blank if same host)"
               />
-            </div>
-
-            <div className="field-group">
-              <label htmlFor="set-passcode" className="field-label">
-                Family passcode (protects your word list &amp; Gemini credits)
-              </label>
-              <input
-                id="set-passcode"
-                type="password"
-                className="text-input"
-                value={draft.serverPasscode}
-                onChange={(e) => update('serverPasscode', e.target.value)}
-                placeholder="Matches APP_PASSCODE on your Worker / server"
-                autoComplete="off"
-              />
+              <p className="field-hint">
+                User accounts, 5-digit PIN login, Admin console, and the shared common wordbook are
+                managed automatically by this server.
+              </p>
             </div>
 
             <div className="toolbar-group">

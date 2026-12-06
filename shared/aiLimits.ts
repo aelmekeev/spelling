@@ -2,6 +2,7 @@ export type AiEndpointKind = 'enrich' | 'tts' | 'explain';
 
 export interface AiLimitsConfig {
   enabled: boolean;
+  maxNewUsersPerDay: number;
   burstWindowMinutes: number;
   maxRequestsPerBurstWindow: number;
   perDay: {
@@ -78,6 +79,7 @@ export function normalizeLimitsConfig(raw: Partial<AiLimitsConfig> | undefined):
 
   return {
     enabled: raw?.enabled !== false,
+    maxNewUsersPerDay: Math.max(1, Math.min(50, posNum(raw?.maxNewUsersPerDay, 3))),
     burstWindowMinutes: Math.max(1, posNum(raw?.burstWindowMinutes, 10)),
     maxRequestsPerBurstWindow: posNum(raw?.maxRequestsPerBurstWindow, 20),
     perDay: {

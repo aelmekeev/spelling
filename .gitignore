@@ -6,6 +6,7 @@ data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+*.tsbuildinfo
 worker/.wrangler
 worker/node_modules
 worker/.dev.vars

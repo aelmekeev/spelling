@@ -2,14 +2,15 @@ import { useMemo, useRef, useState } from 'react';
 import { validateWordPayload, validateWordText } from '../../shared/validation.ts';
 import { speakText } from '../lib/audio.ts';
 import { getTrackMasteryLabel } from '../lib/spacedRepetition.ts';
-import { enrichWordWithAi, isAiAvailable } from '../lib/storage/adapter.ts';
-import type { AppSettings, WordEntry } from '../types/word.ts';
+import { enrichWordWithAi, isAiAvailable, lookupCommonWord } from '../lib/storage/adapter.ts';
+import type { AppSettings, CommonWordEntry, WordEntry } from '../types/word.ts';
 import { ModalDialog } from './ModalDialog.tsx';
 
 interface WordLibraryProps {
   words: WordEntry[];
   settings: AppSettings;
   onAddWordClick: () => void;
+  onReviewCommonWord: (match: CommonWordEntry) => void;
   onQuickSaveWord: (input: Parameters<typeof validateWordPayload>[0]) => Promise<void>;
   onEditWord: (word: WordEntry) => void;
   onDeleteWord: (id: string) => Promise<void>;
@@ -21,6 +22,7 @@ export function WordLibrary({
   words,
   settings,
   onAddWordClick,
+  onReviewCommonWord,
   onQuickSaveWord,
   onEditWord,
   onDeleteWord,
@@ -76,6 +78,16 @@ export function WordLibrary({
 
     setQuickBusy(true);
     try {
+      // Check shared common database first — if found, open pre-populated approval dialog
+      if (settings.backendMode === 'remote-server') {
+        const existingCommon = await lookupCommonWord(settings, checked.value);
+        if (existingCommon) {
+          setQuickWord('');
+          onReviewCommonWord(existingCommon);
+          return;
+        }
+      }
+
       if (aiReady) {
         const enriched = await enrichWordWithAi(settings, checked.value);
         await onQuickSaveWord({

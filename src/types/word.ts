@@ -1,3 +1,4 @@
+import type { SessionRole } from '../../shared/auth.ts';
 import type {
   ExplainVerdict,
   GeminiVoice,
@@ -11,8 +12,26 @@ export type ThemeName = 'paper' | 'crisp' | 'evening';
 export type KeyboardLayout = 'qwerty' | 'abc';
 export type TtsProvider = 'gemini-with-fallback' | 'browser-only';
 
+export interface AuthUser {
+  id: string;
+  username: string;
+  role: SessionRole;
+  readOnly: boolean;
+  adminUsername?: string;
+}
+
+export interface StoredSession {
+  token: string;
+  user: AuthUser;
+  adminBackup?: {
+    token: string;
+    user: AuthUser;
+  };
+}
+
 export interface WordEntry {
   id: string;
+  commonWordId?: string;
   word: string;
   partOfSpeech: PartOfSpeech;
   syllables: string;
@@ -28,12 +47,76 @@ export interface WordEntry {
   updatedAt: string;
 }
 
+export interface CommonWordEntry {
+  id: string;
+  word: string;
+  partOfSpeech: PartOfSpeech;
+  syllables: string;
+  definition: string;
+  exampleSentences: string[];
+  distractors: string[];
+  synonyms: string[];
+  antonyms: string[];
+  spellingTip: string;
+  curatedByAdmin: boolean;
+  createdBy: string;
+  flagged: boolean;
+  flagReason: string;
+  flaggedBy: string;
+  flaggedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PracticeEventRecord {
+  id: string;
+  word: string;
+  mode: 'spelling' | 'meaning' | 'explain';
+  outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict;
+  createdAt: string;
+}
+
+export interface UserStats {
+  totalWords: number;
+  mastery: {
+    spelling: { new: number; learning: number; familiar: number; mastered: number };
+    meaning: { new: number; learning: number; familiar: number; mastered: number };
+  };
+  attempts7d: number;
+  attempts30d: number;
+  byMode: {
+    spelling: { attempts: number; confident: number; hinted: number; missed: number };
+    meaning: { attempts: number; confident: number; hinted: number; missed: number };
+    explain: { attempts: number; spotOn: number; almost: number; notQuite: number };
+  };
+  trickyWords: Array<{
+    id: string;
+    word: string;
+    spellingAttempts: number;
+    spellingCorrect: number;
+    meaningAttempts: number;
+    meaningCorrect: number;
+  }>;
+  recentEvents: PracticeEventRecord[];
+}
+
+export interface AdminUserSummary {
+  id: string;
+  username: string;
+  wordCount: number;
+  spellingMastered: number;
+  meaningMastered: number;
+  attempts7d: number;
+  createdAt: string;
+  lastLoginAt?: string;
+}
+
 export interface AppSettings {
   theme: ThemeName;
   backendMode: BackendMode;
   /** Used when backendMode === 'remote-server' (Local Node server or Cloudflare Worker URL) */
   serverUrl: string;
-  /** Shared family passcode for remote server / Cloudflare Worker */
+  /** Legacy field retained for compatibility; user auth uses signed session tokens */
   serverPasscode: string;
   /** Used only when backendMode === 'local-browser' (BYOK on GitHub Pages) */
   geminiApiKey: string;

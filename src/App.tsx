@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ExplainVerdict, ValidatedWordInput } from '../shared/validation.ts';
+import { AdminDashboard, type AdminTab } from './components/AdminDashboard.tsx';
+import { AuthScreen } from './components/AuthScreen.tsx';
 import { ExplainPractice } from './components/ExplainPractice.tsx';
 import { Header, type ActiveTab } from './components/Header.tsx';
 import { HomeDashboard } from './components/HomeDashboard.tsx';
@@ -7,6 +9,7 @@ import { MeaningPractice } from './components/MeaningPractice.tsx';
 import { SessionSummary } from './components/SessionSummary.tsx';
 import { SettingsDialog } from './components/SettingsDialog.tsx';
 import { SpellingPractice } from './components/SpellingPractice.tsx';
+import { StatsView } from './components/StatsView.tsx';
 import { WordEditorDialog } from './components/WordEditorDialog.tsx';
 import { WordLibrary } from './components/WordLibrary.tsx';
 import { stopSpeaking } from './lib/audio.ts';
@@ -14,6 +17,7 @@ import { buildPracticeSession, updateWordProgressForMode } from './lib/spacedRep
 import { createStarterWords } from './lib/starterWords.ts';
 import {
   deleteWord,
+  fetchUserStats,
   importWordsBatch,
   listWords,
   loadSettings,
@@ -21,11 +25,21 @@ import {
   saveWord,
   saveWordProgress,
 } from './lib/storage/adapter.ts';
+import { remoteGetMe } from './lib/storage/remoteApi.ts';
+import {
+  clearDeviceSession,
+  loadDeviceSession,
+  saveDeviceSession,
+} from './lib/storage/session.ts';
 import type {
   AppSettings,
+  AuthUser,
+  CommonWordEntry,
   PracticeMode,
   SessionCard,
   SessionResultItem,
+  StoredSession,
+  UserStats,
   WordEntry,
 } from './types/word.ts';
 
@@ -38,15 +52,21 @@ interface LastSessionConfig {
 
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [session, setSession] = useState<StoredSession | null>(() => loadDeviceSession());
+  const [authChecking, setAuthChecking] = useState(false);
+
   const [words, setWords] = useState<WordEntry[]>([]);
+  const [userStats, setUserStats] = useState<UserStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState('');
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('practice');
+  const [adminTab, setAdminTab] = useState<AdminTab>('users');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingWord, setEditingWord] = useState<WordEntry | null>(null);
+  const [prepopulatedCommon, setPrepopulatedCommon] = useState<CommonWordEntry | null>(null);
 
   // Active practice session state
   const [sessionCards, setSessionCards] = useState<SessionCard[]>([]);
@@ -60,25 +80,68 @@ export function App() {
     trickyOnly: false,
   });
 
+  const isRemote = settings.backendMode === 'remote-server';
+  const authUser: AuthUser | null = isRemote ? session?.user ?? null : null;
+  const needsLogin = isRemote && !authUser;
+  const isAdmin = authUser?.role === 'admin';
   const inSession = sessionCards.length > 0;
 
-  // Apply theme attribute to document root
   useEffect(() => {
     document.documentElement.dataset.theme = settings.theme;
   }, [settings.theme]);
 
-  // Keep page <title> accurate per view (accessibility best practice)
   useEffect(() => {
-    if (inSession) {
+    if (needsLogin) {
+      document.title = 'Sign in | Wordbook 11+';
+    } else if (isAdmin) {
+      document.title =
+        adminTab === 'common' ? 'Common Words | Admin | Wordbook 11+' : 'Users | Admin | Wordbook 11+';
+    } else if (inSession) {
       document.title = sessionDone
         ? 'Session Complete | Wordbook 11+'
         : `Practising (${Math.min(sessionIndex + 1, sessionCards.length)}/${sessionCards.length}) | Wordbook 11+`;
     } else if (activeTab === 'words') {
       document.title = 'Word List | Wordbook 11+';
+    } else if (activeTab === 'stats') {
+      document.title = 'Statistics | Wordbook 11+';
     } else {
       document.title = 'Wordbook 11+ — Spelling & Vocabulary';
     }
-  }, [activeTab, inSession, sessionDone, sessionIndex, sessionCards.length]);
+  }, [needsLogin, isAdmin, adminTab, activeTab, inSession, sessionDone, sessionIndex, sessionCards.length]);
+
+  // Verify saved session token when in Shared Server mode
+  useEffect(() => {
+    if (!isRemote) {
+      setAuthChecking(false);
+      return;
+    }
+    const stored = loadDeviceSession();
+    if (!stored) {
+      setSession(null);
+      setAuthChecking(false);
+      return;
+    }
+    let active = true;
+    setAuthChecking(true);
+    remoteGetMe({ serverUrl: settings.serverUrl, token: stored.token })
+      .then(({ user }) => {
+        if (!active) return;
+        const refreshed: StoredSession = { ...stored, user };
+        saveDeviceSession(refreshed);
+        setSession(refreshed);
+      })
+      .catch(() => {
+        if (!active) return;
+        clearDeviceSession();
+        setSession(null);
+      })
+      .finally(() => {
+        if (active) setAuthChecking(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isRemote, settings.serverUrl]);
 
   const refreshWords = useCallback(async (activeSettings: AppSettings) => {
     setLoading(true);
@@ -87,17 +150,41 @@ export function App() {
       const loaded = await listWords(activeSettings);
       setWords(loaded);
     } catch (err) {
-      setBannerError(
-        err instanceof Error ? err.message : 'Could not load words from storage.'
-      );
+      const status = (err as Error & { status?: number })?.status;
+      if (status === 401 && activeSettings.backendMode === 'remote-server') {
+        clearDeviceSession();
+        setSession(null);
+      } else {
+        setBannerError(err instanceof Error ? err.message : 'Could not load words from storage.');
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
+    if (needsLogin || authChecking || isAdmin) {
+      setLoading(false);
+      return;
+    }
     void refreshWords(settings);
-  }, [settings.backendMode, settings.serverUrl, settings.serverPasscode, refreshWords]);
+  }, [needsLogin, authChecking, isAdmin, settings, session?.token, refreshWords]);
+
+  // Refresh statistics whenever opening the Statistics tab
+  useEffect(() => {
+    if (activeTab !== 'stats' || needsLogin || isAdmin) return;
+    let active = true;
+    fetchUserStats(settings, words)
+      .then((s) => {
+        if (active) setUserStats(s);
+      })
+      .catch((err) => {
+        if (active) setBannerError(err instanceof Error ? err.message : 'Could not load stats.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab, needsLogin, isAdmin, settings, words]);
 
   const handleSaveSettings = (next: AppSettings) => {
     saveSettings(next);
@@ -105,7 +192,66 @@ export function App() {
     setLiveStatus('Settings saved.');
   };
 
-  const handleSaveWord = async (input: ValidatedWordInput, existing?: WordEntry) => {
+  const handleAuthenticated = (token: string, user: AuthUser) => {
+    const nextSession: StoredSession = { token, user };
+    saveDeviceSession(nextSession);
+    setSession(nextSession);
+    setActiveTab('practice');
+    setAdminTab('users');
+    setBannerError(null);
+    setLiveStatus(`Signed in as ${user.username}.`);
+  };
+
+  const handleLogout = () => {
+    stopSpeaking();
+    clearDeviceSession();
+    setSession(null);
+    setWords([]);
+    setUserStats(null);
+    setSessionCards([]);
+    setSessionDone(false);
+    setBannerError(null);
+    setLiveStatus('Signed out and forgotten on this device.');
+  };
+
+  const handleStartPreview = (previewToken: string, previewUser: AuthUser) => {
+    if (!session || session.user.role !== 'admin') return;
+    const nextSession: StoredSession = {
+      token: previewToken,
+      user: previewUser,
+      adminBackup: { token: session.token, user: session.user },
+    };
+    saveDeviceSession(nextSession);
+    setSession(nextSession);
+    setActiveTab('practice');
+    setSessionCards([]);
+    setSessionDone(false);
+    setLiveStatus(`Previewing as ${previewUser.username} (read-only debug mode).`);
+  };
+
+  const handleExitPreview = () => {
+    stopSpeaking();
+    const current = loadDeviceSession();
+    if (current?.adminBackup) {
+      const restored: StoredSession = {
+        token: current.adminBackup.token,
+        user: current.adminBackup.user,
+      };
+      saveDeviceSession(restored);
+      setSession(restored);
+      setSessionCards([]);
+      setSessionDone(false);
+      setAdminTab('users');
+      setLiveStatus('Returned to Admin console.');
+    } else {
+      handleLogout();
+    }
+  };
+
+  const handleSaveWord = async (
+    input: ValidatedWordInput & { commonWordId?: string },
+    existing?: WordEntry
+  ) => {
     const saved = await saveWord(settings, input, existing);
     setWords((prev) => {
       const idx = prev.findIndex((w) => w.id === saved.id);
@@ -114,13 +260,17 @@ export function App() {
       next[idx] = saved;
       return next;
     });
-    setLiveStatus(`Saved ${saved.word}.`);
+    setLiveStatus(
+      authUser?.readOnly
+        ? `Preview only: "${saved.word}" was not saved to ${authUser.username}'s list.`
+        : `Saved ${saved.word}.`
+    );
   };
 
   const handleDeleteWord = async (id: string) => {
     await deleteWord(settings, id);
     setWords((prev) => prev.filter((w) => w.id !== id));
-    setLiveStatus('Word deleted.');
+    setLiveStatus(authUser?.readOnly ? 'Preview only: deletion not saved.' : 'Word deleted.');
   };
 
   const handleLoadStarterWords = async () => {
@@ -184,12 +334,15 @@ export function App() {
       outcome
     );
 
-    // Optimistic update + persist
+    // Update local UI state; in Admin Preview mode the backend enforces zero DB writes
     setWords((prev) =>
       prev.map((w) => (w.id === current.word.id ? { ...w, progress: nextProgress } : w))
     );
     try {
-      await saveWordProgress(settings, current.word, nextProgress);
+      await saveWordProgress(settings, current.word, nextProgress, {
+        mode: current.mode,
+        outcome,
+      });
     } catch {
       // Non-blocking during practice
     }
@@ -221,17 +374,21 @@ export function App() {
     <div className="app-shell">
       <Header
         activeTab={activeTab}
+        adminTab={adminTab}
         inSession={inSession}
         wordCount={words.length}
+        authUser={authUser}
         onSelectTab={(tab) => {
           if (inSession) exitSession();
           setActiveTab(tab);
         }}
+        onSelectAdminTab={(tab) => setAdminTab(tab)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onLogout={handleLogout}
+        onExitPreview={handleExitPreview}
       />
 
       <main id="main-content" className="app-main">
-        {/* Centralized polite live region for screen-reader status announcements */}
         <div className="visually-hidden" aria-live="polite">
           {liveStatus}
         </div>
@@ -240,7 +397,13 @@ export function App() {
           <div
             className="inline-banner inline-banner-error"
             role="alert"
-            style={{ marginBottom: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+            style={{
+              marginBottom: 16,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+            }}
           >
             <span>{bannerError}</span>
             <button type="button" className="btn btn-sm" onClick={() => setBannerError(null)}>
@@ -249,7 +412,23 @@ export function App() {
           </div>
         ) : null}
 
-        {loading ? (
+        {authChecking ? (
+          <div className="card">
+            <p style={{ margin: 0, color: 'var(--ink-muted)' }}>Checking your session…</p>
+          </div>
+        ) : needsLogin ? (
+          <AuthScreen
+            settings={settings}
+            onAuthenticated={handleAuthenticated}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        ) : isAdmin ? (
+          <AdminDashboard
+            activeTab={adminTab}
+            settings={settings}
+            onStartPreview={handleStartPreview}
+          />
+        ) : loading ? (
           <div className="card">
             <p style={{ margin: 0, color: 'var(--ink-muted)' }}>Loading your wordbook…</p>
           </div>
@@ -318,6 +497,12 @@ export function App() {
             settings={settings}
             onAddWordClick={() => {
               setEditingWord(null);
+              setPrepopulatedCommon(null);
+              setEditorOpen(true);
+            }}
+            onReviewCommonWord={(match) => {
+              setEditingWord(null);
+              setPrepopulatedCommon(match);
               setEditorOpen(true);
             }}
             onQuickSaveWord={async (input) => {
@@ -325,12 +510,31 @@ export function App() {
             }}
             onEditWord={(w) => {
               setEditingWord(w);
+              setPrepopulatedCommon(null);
               setEditorOpen(true);
             }}
             onDeleteWord={handleDeleteWord}
             onImportWords={handleImportWords}
             onLoadStarterWords={handleLoadStarterWords}
           />
+        ) : activeTab === 'stats' ? (
+          userStats ? (
+            <StatsView
+              title={authUser ? `${authUser.username}’s Statistics` : 'Your Statistics'}
+              subtitle={
+                authUser?.readOnly
+                  ? `Showing ${authUser.username}’s saved statistics (preview actions are not recorded).`
+                  : 'Steady progress across Spelling, Meaning, and Explain Aloud.'
+              }
+              stats={userStats}
+            />
+          ) : (
+            <div className="card">
+              <p className="field-hint" style={{ margin: 0 }}>
+                Loading statistics…
+              </p>
+            </div>
+          )
         ) : (
           <HomeDashboard
             words={words}
@@ -338,6 +542,7 @@ export function App() {
             onStartSession={startSession}
             onQuickAddWord={() => {
               setEditingWord(null);
+              setPrepopulatedCommon(null);
               setEditorOpen(true);
             }}
             onLoadStarterWords={() => void handleLoadStarterWords()}
@@ -348,10 +553,12 @@ export function App() {
       <WordEditorDialog
         open={editorOpen}
         editingWord={editingWord}
+        prepopulatedCommon={prepopulatedCommon}
         settings={settings}
         onClose={() => {
           setEditorOpen(false);
           setEditingWord(null);
+          setPrepopulatedCommon(null);
         }}
         onSave={handleSaveWord}
       />

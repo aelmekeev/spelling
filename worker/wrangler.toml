@@ -8,7 +8,15 @@ compatibility_date = "2025-03-01"
 ALLOWED_ORIGINS = "http://localhost:5173"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
-AI_RATE_LIMIT_PER_10M = "40"
+
+# Usage & signup protection overrides (defaults come from root ai-limits.json).
+# Set AI_DISABLED = "true" as an immediate kill-switch if needed.
+AI_DISABLED = "false"
+MAX_NEW_USERS_PER_DAY = "3"
+AI_RATE_LIMIT_PER_10M = "20"
+AI_MAX_DAILY_REQUESTS = "60"
+AI_MAX_MONTHLY_REQUESTS = "600"
+AI_MAX_MONTHLY_COST_USD = "2.0"
 
 # Create your D1 database once with:
 #   npx wrangler d1 create wordbook-11plus
@@ -21,4 +29,7 @@ database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
 # Store sensitive secrets via Wrangler (NEVER put them in this file):
 #   npx wrangler secret put GEMINI_API_KEY
-#   npx wrangler secret put APP_PASSCODE
+#   npx wrangler secret put ADMIN_USERNAME
+#   npx wrangler secret put ADMIN_PIN
+#   npx wrangler secret put SESSION_SECRET
+#   npx wrangler secret put FAMILY_INVITE_CODE   # optional, recommended for public Cloudflare deployments

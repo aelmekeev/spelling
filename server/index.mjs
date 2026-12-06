@@ -3,7 +3,24 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openWordbookDb, rowToWord } from './db.mjs';
+import {
+  checkServerAiBudget,
+  getServerUsageSummary,
+  loadServerAiLimits,
+  recordServerAiUsage,
+} from './aiLimits.mjs';
+import {
+  hashPin,
+  isReservedUsername,
+  signSessionToken,
+  timingSafeMatch,
+  validateFiveDigitPin,
+  validateUsername,
+  verifyPin,
+  verifySessionToken,
+} from './auth.mjs';
+import { openWordbookDb, rowToCommonWord, rowToUserWord } from './db.mjs';
+import { computeUserStats } from './stats.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -11,7 +28,6 @@ const DIST_DIR = path.join(ROOT_DIR, 'dist');
 const DATA_DIR = path.join(ROOT_DIR, 'data');
 const AUDIO_CACHE_DIR = path.join(DATA_DIR, 'audio-cache');
 
-// Load simple KEY=VALUE lines from .env if present (never overrides real env vars)
 function loadDotEnv() {
   const envPath = path.join(ROOT_DIR, '.env');
   if (!fs.existsSync(envPath)) return;
@@ -35,6 +51,19 @@ function loadDotEnv() {
 loadDotEnv();
 fs.mkdirSync(AUDIO_CACHE_DIR, { recursive: true });
 
+function loadOrCreateSessionSecret() {
+  const fromEnv = (process.env.SESSION_SECRET || '').trim();
+  if (fromEnv.length >= 16) return fromEnv;
+  const secretPath = path.join(DATA_DIR, '.session-secret');
+  if (fs.existsSync(secretPath)) {
+    const existing = fs.readFileSync(secretPath, 'utf8').trim();
+    if (existing.length >= 16) return existing;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(secretPath, generated, { mode: 0o600 });
+  return generated;
+}
+
 const PORT = Number(process.env.PORT || 8787);
 const HOST = process.env.HOST || '0.0.0.0';
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || '').trim();
@@ -42,14 +71,18 @@ const GEMINI_MODEL = (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').repla
 const GEMINI_TTS_MODEL = (
   process.env.GEMINI_TTS_MODEL || 'gemini-3.8-flash-lite-tts'
 ).replace(/[^a-zA-Z0-9._-]/g, '');
-const APP_PASSCODE = (process.env.APP_PASSCODE || '').trim();
+const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || 'admin').trim();
+const ADMIN_PIN = (process.env.ADMIN_PIN || '').trim();
+const FAMILY_INVITE_CODE = (process.env.FAMILY_INVITE_CODE || '').trim();
+const SESSION_SECRET = loadOrCreateSessionSecret();
+
 const ALLOWED_ORIGINS = new Set(
   (process.env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim().replace(/\/+$/, ''))
     .filter(Boolean)
 );
-const AI_RATE_LIMIT = Math.max(5, Math.min(300, Number(process.env.AI_RATE_LIMIT_PER_10M || 60)));
+const aiLimits = loadServerAiLimits(ROOT_DIR);
 
 const PARTS_OF_SPEECH = new Set([
   'noun',
@@ -62,6 +95,8 @@ const PARTS_OF_SPEECH = new Set([
   'other',
 ]);
 const VERDICTS = new Set(['spot_on', 'almost', 'not_quite']);
+const VALID_MODES = new Set(['spelling', 'meaning', 'explain']);
+const VALID_OUTCOMES = new Set(['correct', 'hinted', 'incorrect', 'spot_on', 'almost', 'not_quite']);
 const VOICES = new Set(['Kore', 'Aoede', 'Leda', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
 const AUDIO_MIMES = new Set([
   'audio/mp4',
@@ -73,7 +108,7 @@ const AUDIO_MIMES = new Set([
 ]);
 
 const db = openWordbookDb(path.join(DATA_DIR, 'wordbook.sqlite'));
-const rateBuckets = new Map();
+const recentAiTimestamps = [];
 
 function sanitizeText(raw, maxLen) {
   if (typeof raw !== 'string') return '';
@@ -135,9 +170,15 @@ function validateWordBody(raw) {
   const distractors = sanitizeList(raw.distractors, 6, 240).filter(
     (d) => d.toLowerCase() !== definition.toLowerCase()
   );
+  const commonWordId =
+    typeof raw.commonWordId === 'string' && /^[a-zA-Z0-9_-]{4,64}$/.test(raw.commonWordId)
+      ? raw.commonWordId
+      : null;
+
   return {
     ok: true,
     value: {
+      commonWordId,
       word: wordRes.value,
       partOfSpeech: pos,
       syllables: sanitizeText(raw.syllables ?? '', 80).replace(/[^a-zA-Z\p{L}\s'·-]/gu, ''),
@@ -152,23 +193,51 @@ function validateWordBody(raw) {
   };
 }
 
-function timingSafeMatch(provided, expected) {
-  const hashA = crypto.createHash('sha256').update(provided).digest();
-  const hashB = crypto.createHash('sha256').update(expected).digest();
-  return crypto.timingSafeEqual(hashA, hashB);
+function pruneAndPushBurstTimestamp() {
+  const now = Date.now();
+  const windowMs = aiLimits.burstWindowMinutes * 60 * 1000;
+  while (recentAiTimestamps.length > 0 && now - recentAiTimestamps[0] >= windowMs) {
+    recentAiTimestamps.shift();
+  }
+  recentAiTimestamps.push(now);
 }
 
-function checkRateLimit(clientKey) {
+// Login brute-force throttling persisted in SQLite
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+
+function isAuthThrottled(bucketKey, maxFailures) {
   const now = Date.now();
-  const windowMs = 10 * 60 * 1000;
-  const entry = rateBuckets.get(clientKey);
-  if (!entry || now - entry.windowStart >= windowMs) {
-    rateBuckets.set(clientKey, { count: 1, windowStart: now });
-    return true;
+  const row = db
+    .prepare('SELECT failures, window_start FROM auth_attempts WHERE bucket_key = ?')
+    .get(bucketKey);
+  if (!row || now - row.window_start >= AUTH_WINDOW_MS) return false;
+  return row.failures >= maxFailures;
+}
+
+function recordAuthFailure(bucketKey) {
+  const now = Date.now();
+  const row = db
+    .prepare('SELECT failures, window_start FROM auth_attempts WHERE bucket_key = ?')
+    .get(bucketKey);
+  if (!row || now - row.window_start >= AUTH_WINDOW_MS) {
+    db.prepare(
+      'INSERT INTO auth_attempts (bucket_key, failures, window_start) VALUES (?, 1, ?) ON CONFLICT(bucket_key) DO UPDATE SET failures = 1, window_start = excluded.window_start'
+    ).run(bucketKey, now);
+  } else {
+    db.prepare('UPDATE auth_attempts SET failures = failures + 1 WHERE bucket_key = ?').run(bucketKey);
   }
-  if (entry.count >= AI_RATE_LIMIT) return false;
-  entry.count += 1;
-  return true;
+}
+
+function clearAuthFailures(bucketKey) {
+  db.prepare('DELETE FROM auth_attempts WHERE bucket_key = ?').run(bucketKey);
+}
+
+function countSignupsTodayUtc() {
+  const dayStart = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`;
+  const row = db
+    .prepare('SELECT COUNT(*) AS cnt FROM users WHERE created_at >= ?')
+    .get(dayStart);
+  return Number(row?.cnt || 0);
 }
 
 function baseHeaders(origin) {
@@ -268,7 +337,17 @@ async function callGemini(model, payload) {
     }
   );
   if (!res.ok) {
-    throw new Error(`Gemini returned status ${res.status}`);
+    let detail = '';
+    try {
+      const errJson = await res.json();
+      detail = errJson?.error?.message ? String(errJson.error.message).slice(0, 300) : '';
+    } catch {
+      // ignore non-JSON body
+    }
+    const err = new Error(`Gemini returned status ${res.status}${detail ? `: ${detail}` : ''}`);
+    err.upstreamStatus = res.status;
+    err.upstreamDetail = detail;
+    throw err;
   }
   return await res.json();
 }
@@ -310,12 +389,25 @@ function serveStatic(req, res, pathname) {
   fs.createReadStream(candidate).pipe(res);
 }
 
+function getSessionFromReq(req) {
+  const auth = req.headers.authorization || '';
+  if (!auth.startsWith('Bearer ')) return null;
+  const token = auth.slice(7).trim();
+  const session = verifySessionToken(token, SESSION_SECRET);
+  if (!session) return null;
+  // Ensure normal user or preview target still exists in DB
+  if (session.role === 'user' || session.role === 'admin_preview') {
+    const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(session.sub);
+    if (!exists) return null;
+  }
+  return session;
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || null;
   const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = url.pathname.replace(/\/+$/, '') || '/';
 
-  // Handle API routes
   if (pathname.startsWith('/api/')) {
     if (origin && origin !== `http://${req.headers.host}` && origin !== `https://${req.headers.host}`) {
       if (!ALLOWED_ORIGINS.has(origin)) {
@@ -330,28 +422,509 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (APP_PASSCODE) {
-      const auth = req.headers.authorization || '';
-      const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
-      if (!token || !timingSafeMatch(token, APP_PASSCODE)) {
-        sendJson(res, 401, { error: 'Invalid or missing family passcode.' }, origin);
+    try {
+      // Public endpoints: /api/health, /api/auth/config, /api/auth/register, /api/auth/login
+      if (pathname === '/api/health' && req.method === 'GET') {
+        sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            aiConfigured: Boolean(GEMINI_API_KEY),
+            adminConfigured: Boolean(ADMIN_PIN),
+            inviteRequired: Boolean(FAMILY_INVITE_CODE),
+          },
+          origin
+        );
         return;
       }
-    }
 
-    try {
-      if (pathname === '/api/health' && req.method === 'GET') {
-        sendJson(res, 200, { ok: true, aiConfigured: Boolean(GEMINI_API_KEY) }, origin);
+      if (pathname === '/api/auth/config' && req.method === 'GET') {
+        const usedToday = countSignupsTodayUtc();
+        sendJson(
+          res,
+          200,
+          {
+            inviteRequired: Boolean(FAMILY_INVITE_CODE),
+            maxNewUsersPerDay: aiLimits.maxNewUsersPerDay,
+            remainingSignupsToday: Math.max(0, aiLimits.maxNewUsersPerDay - usedToday),
+          },
+          origin
+        );
         return;
+      }
+
+      if (pathname === '/api/auth/register' && req.method === 'POST') {
+        const parsed = await readJsonBody(req, 16 * 1024);
+        if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
+
+        if (FAMILY_INVITE_CODE) {
+          const providedInvite = String(parsed.data?.inviteCode || '').trim();
+          if (!providedInvite || !timingSafeMatch(providedInvite, FAMILY_INVITE_CODE)) {
+            return sendJson(res, 403, { error: 'Invalid family invite code.' }, origin);
+          }
+        }
+
+        const userCheck = validateUsername(parsed.data?.username);
+        if (!userCheck.ok) return sendJson(res, 400, { error: userCheck.error }, origin);
+        if (isReservedUsername(userCheck.value, ADMIN_USERNAME)) {
+          return sendJson(res, 400, { error: 'That username is reserved. Please choose another.' }, origin);
+        }
+
+        const pinCheck = validateFiveDigitPin(parsed.data?.pin);
+        if (!pinCheck.ok) return sendJson(res, 400, { error: pinCheck.error }, origin);
+
+        const usedToday = countSignupsTodayUtc();
+        if (usedToday >= aiLimits.maxNewUsersPerDay) {
+          return sendJson(
+            res,
+            429,
+            { error: `Maximum ${aiLimits.maxNewUsersPerDay} new accounts per day reached. Try again tomorrow.` },
+            origin
+          );
+        }
+
+        const lower = userCheck.value.toLowerCase();
+        const existing = db.prepare('SELECT id FROM users WHERE username_lower = ?').get(lower);
+        if (existing) {
+          return sendJson(res, 409, { error: 'That username is already taken.' }, origin);
+        }
+
+        const id = `u_${crypto.randomBytes(8).toString('hex')}`;
+        const { saltHex, hashHex } = hashPin(pinCheck.value);
+        const now = new Date().toISOString();
+
+        db.prepare(
+          `INSERT INTO users (id, username, username_lower, pin_salt, pin_hash, created_at, last_login_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        ).run(id, userCheck.value, lower, saltHex, hashHex, now, now);
+
+        const exp = Math.floor(Date.now() / 1000) + 90 * 24 * 3600;
+        const token = signSessionToken(
+          { sub: id, username: userCheck.value, role: 'user', readOnly: false, exp },
+          SESSION_SECRET
+        );
+
+        return sendJson(
+          res,
+          201,
+          {
+            token,
+            user: { id, username: userCheck.value, role: 'user', readOnly: false },
+          },
+          origin
+        );
+      }
+
+      if (pathname === '/api/auth/login' && req.method === 'POST') {
+        const parsed = await readJsonBody(req, 16 * 1024);
+        if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
+
+        const rawUser = String(parsed.data?.username || '').trim();
+        const rawPin = String(parsed.data?.pin || '').trim();
+        if (!rawUser || !rawPin) {
+          return sendJson(res, 400, { error: 'Please enter both username and PIN.' }, origin);
+        }
+
+        const ip = String(req.socket.remoteAddress || 'local').slice(0, 64);
+        const lower = rawUser.toLowerCase();
+        const userBucket = `login:${lower}:${ip}`;
+        const ipBucket = `login_ip:${ip}`;
+
+        if (isAuthThrottled(userBucket, 5) || isAuthThrottled(ipBucket, 15)) {
+          return sendJson(
+            res,
+            429,
+            { error: 'Too many failed login attempts. Please wait 15 minutes and try again.' },
+            origin
+          );
+        }
+
+        // Check backend-secret Admin login first
+        if (
+          ADMIN_PIN &&
+          timingSafeMatch(lower, ADMIN_USERNAME.toLowerCase()) &&
+          timingSafeMatch(rawPin, ADMIN_PIN)
+        ) {
+          clearAuthFailures(userBucket);
+          const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
+          const token = signSessionToken(
+            { sub: 'admin', username: ADMIN_USERNAME, role: 'admin', readOnly: false, exp },
+            SESSION_SECRET
+          );
+          return sendJson(
+            res,
+            200,
+            {
+              token,
+              user: { id: 'admin', username: ADMIN_USERNAME, role: 'admin', readOnly: false },
+            },
+            origin
+          );
+        }
+
+        // Check normal user login
+        const userRow = db
+          .prepare('SELECT id, username, pin_salt, pin_hash FROM users WHERE username_lower = ?')
+          .get(lower);
+
+        if (!userRow || !verifyPin(rawPin, userRow.pin_salt, userRow.pin_hash)) {
+          recordAuthFailure(userBucket);
+          recordAuthFailure(ipBucket);
+          return sendJson(res, 401, { error: 'Invalid username or PIN.' }, origin);
+        }
+
+        clearAuthFailures(userBucket);
+        const now = new Date().toISOString();
+        db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(now, userRow.id);
+
+        const exp = Math.floor(Date.now() / 1000) + 90 * 24 * 3600;
+        const token = signSessionToken(
+          { sub: userRow.id, username: userRow.username, role: 'user', readOnly: false, exp },
+          SESSION_SECRET
+        );
+        return sendJson(
+          res,
+          200,
+          {
+            token,
+            user: { id: userRow.id, username: userRow.username, role: 'user', readOnly: false },
+          },
+          origin
+        );
+      }
+
+      // All remaining /api/* endpoints require a valid signed session token
+      const session = getSessionFromReq(req);
+      if (!session) {
+        return sendJson(res, 401, { error: 'Please sign in to continue.' }, origin);
+      }
+
+      if (pathname === '/api/auth/me' && req.method === 'GET') {
+        return sendJson(
+          res,
+          200,
+          {
+            user: {
+              id: session.sub,
+              username: session.username,
+              role: session.role,
+              readOnly: session.readOnly,
+              adminUsername: session.adminUsername,
+            },
+          },
+          origin
+        );
+      }
+
+      // Common word lookup (available to all authenticated users for pre-populating Add Word)
+      if (pathname === '/api/common-words/lookup' && req.method === 'GET') {
+        const wordParam = url.searchParams.get('word') || '';
+        const check = validateWordText(wordParam);
+        if (!check.ok) return sendJson(res, 200, { match: null }, origin);
+        const row = db
+          .prepare(
+            `SELECT * FROM common_words
+             WHERE word_lower = ?
+             ORDER BY curated_by_admin DESC, flagged ASC, updated_at DESC
+             LIMIT 1`
+          )
+          .get(check.value.toLowerCase());
+        return sendJson(res, 200, { match: row ? rowToCommonWord(row) : null }, origin);
+      }
+
+      // Flag a common word for Admin attention
+      const flagMatch = /^\/api\/common-words\/([a-zA-Z0-9_-]{4,64})\/flag$/.exec(pathname);
+      if (flagMatch && req.method === 'POST') {
+        const id = flagMatch[1];
+        const parsed = await readJsonBody(req, 8 * 1024);
+        if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
+        const reason = sanitizeText(parsed.data?.reason ?? 'Needs admin review', 160) || 'Needs admin review';
+
+        if (session.readOnly) {
+          return sendJson(res, 200, { previewOnly: true, saved: false, flagged: true }, origin);
+        }
+
+        const now = new Date().toISOString();
+        const info = db
+          .prepare(
+            `UPDATE common_words
+             SET flagged = 1, flag_reason = ?, flagged_by = ?, flagged_at = ?, updated_at = ?
+             WHERE id = ?`
+          )
+          .run(reason, session.username, now, now, id);
+        if (info.changes === 0) return sendJson(res, 404, { error: 'Common word not found.' }, origin);
+        return sendJson(res, 200, { flagged: true }, origin);
+      }
+
+      // Admin-only Common Words CRUD
+      if (pathname === '/api/common-words' && req.method === 'GET') {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const rows = db
+          .prepare(
+            'SELECT * FROM common_words ORDER BY flagged DESC, updated_at DESC LIMIT 2000'
+          )
+          .all();
+        return sendJson(res, 200, { words: rows.map(rowToCommonWord) }, origin);
+      }
+
+      if (pathname === '/api/common-words' && req.method === 'POST') {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const parsed = await readJsonBody(req, 64 * 1024);
+        if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
+        const check = validateWordBody(parsed.data);
+        if (!check.ok) return sendJson(res, 400, { error: check.error }, origin);
+
+        const now = new Date().toISOString();
+        const id = `cw_${crypto.randomBytes(8).toString('hex')}`;
+        db.prepare(
+          `INSERT INTO common_words (
+            id, word, word_lower, part_of_speech, syllables, definition,
+            example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+            spelling_tip, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+            flagged_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
+        ).run(
+          id,
+          check.value.word,
+          check.value.word.toLowerCase(),
+          check.value.partOfSpeech,
+          check.value.syllables,
+          check.value.definition,
+          JSON.stringify(check.value.exampleSentences),
+          JSON.stringify(check.value.distractors),
+          JSON.stringify(check.value.synonyms),
+          JSON.stringify(check.value.antonyms),
+          check.value.spellingTip,
+          session.username,
+          now,
+          now
+        );
+        const row = db.prepare('SELECT * FROM common_words WHERE id = ?').get(id);
+        return sendJson(res, 201, { word: rowToCommonWord(row) }, origin);
+      }
+
+      const commonWordMatch = /^\/api\/common-words\/([a-zA-Z0-9_-]{4,64})$/.exec(pathname);
+      if (commonWordMatch) {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const id = commonWordMatch[1];
+
+        if (req.method === 'PUT') {
+          const parsed = await readJsonBody(req, 64 * 1024);
+          if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
+          const check = validateWordBody(parsed.data);
+          if (!check.ok) return sendJson(res, 400, { error: check.error }, origin);
+          const now = new Date().toISOString();
+          const info = db
+            .prepare(
+              `UPDATE common_words SET
+                word = ?, word_lower = ?, part_of_speech = ?, syllables = ?, definition = ?,
+                example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
+                antonyms_json = ?, spelling_tip = ?, curated_by_admin = 1,
+                flagged = 0, flag_reason = '', flagged_by = '', flagged_at = NULL, updated_at = ?
+               WHERE id = ?`
+            )
+            .run(
+              check.value.word,
+              check.value.word.toLowerCase(),
+              check.value.partOfSpeech,
+              check.value.syllables,
+              check.value.definition,
+              JSON.stringify(check.value.exampleSentences),
+              JSON.stringify(check.value.distractors),
+              JSON.stringify(check.value.synonyms),
+              JSON.stringify(check.value.antonyms),
+              check.value.spellingTip,
+              now,
+              id
+            );
+          if (info.changes === 0) return sendJson(res, 404, { error: 'Common word not found.' }, origin);
+          const row = db.prepare('SELECT * FROM common_words WHERE id = ?').get(id);
+          return sendJson(res, 200, { word: rowToCommonWord(row) }, origin);
+        }
+
+        if (req.method === 'DELETE') {
+          db.prepare('DELETE FROM common_words WHERE id = ?').run(id);
+          return sendJson(res, 200, { deleted: true }, origin);
+        }
+      }
+
+      // Admin User Management & Preview-as-User
+      if (pathname === '/api/admin/users' && req.method === 'GET') {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const usersRows = db
+          .prepare('SELECT id, username, created_at, last_login_at FROM users ORDER BY created_at DESC')
+          .all();
+        const cutoff7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+        const users = usersRows.map((u) => {
+          const uWords = db
+            .prepare('SELECT progress_json FROM user_words WHERE user_id = ?')
+            .all(u.id);
+          let spellingMastered = 0;
+          let meaningMastered = 0;
+          for (const w of uWords) {
+            try {
+              const p = JSON.parse(w.progress_json);
+              if (p?.spelling?.box >= 3) spellingMastered += 1;
+              if (p?.meaning?.box >= 3) meaningMastered += 1;
+            } catch {
+              // ignore
+            }
+          }
+          const evCount = db
+            .prepare(
+              'SELECT COUNT(*) AS cnt FROM practice_events WHERE user_id = ? AND created_at >= ?'
+            )
+            .get(u.id, cutoff7d);
+          return {
+            id: u.id,
+            username: u.username,
+            wordCount: uWords.length,
+            spellingMastered,
+            meaningMastered,
+            attempts7d: Number(evCount?.cnt || 0),
+            createdAt: u.created_at,
+            lastLoginAt: u.last_login_at || undefined,
+          };
+        });
+        const flaggedRow = db
+          .prepare('SELECT COUNT(*) AS cnt FROM common_words WHERE flagged = 1')
+          .get();
+        const usedToday = countSignupsTodayUtc();
+        return sendJson(
+          res,
+          200,
+          {
+            users,
+            flaggedCommonWordsCount: Number(flaggedRow?.cnt || 0),
+            maxNewUsersPerDay: aiLimits.maxNewUsersPerDay,
+            remainingSignupsToday: Math.max(0, aiLimits.maxNewUsersPerDay - usedToday),
+          },
+          origin
+        );
+      }
+
+      const adminUserStatsMatch = /^\/api\/admin\/users\/([a-zA-Z0-9_-]{4,64})\/stats$/.exec(pathname);
+      if (adminUserStatsMatch && req.method === 'GET') {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const uid = adminUserStatsMatch[1];
+        const userRow = db
+          .prepare('SELECT id, username, created_at, last_login_at FROM users WHERE id = ?')
+          .get(uid);
+        if (!userRow) return sendJson(res, 404, { error: 'User not found.' }, origin);
+        const uWords = db
+          .prepare('SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC')
+          .all(uid)
+          .map(rowToUserWord);
+        const events = db
+          .prepare('SELECT * FROM practice_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 500')
+          .all(uid);
+        return sendJson(
+          res,
+          200,
+          {
+            user: {
+              id: userRow.id,
+              username: userRow.username,
+              createdAt: userRow.created_at,
+              lastLoginAt: userRow.last_login_at || undefined,
+            },
+            stats: computeUserStats(uWords, events),
+          },
+          origin
+        );
+      }
+
+      const adminResetPinMatch = /^\/api\/admin\/users\/([a-zA-Z0-9_-]{4,64})\/reset-pin$/.exec(pathname);
+      if (adminResetPinMatch && req.method === 'POST') {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const uid = adminResetPinMatch[1];
+        const parsed = await readJsonBody(req, 8 * 1024);
+        if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
+        const pinCheck = validateFiveDigitPin(parsed.data?.pin);
+        if (!pinCheck.ok) return sendJson(res, 400, { error: pinCheck.error }, origin);
+        const { saltHex, hashHex } = hashPin(pinCheck.value);
+        const info = db
+          .prepare('UPDATE users SET pin_salt = ?, pin_hash = ? WHERE id = ?')
+          .run(saltHex, hashHex, uid);
+        if (info.changes === 0) return sendJson(res, 404, { error: 'User not found.' }, origin);
+        return sendJson(res, 200, { reset: true }, origin);
+      }
+
+      const adminDeleteUserMatch = /^\/api\/admin\/users\/([a-zA-Z0-9_-]{4,64})$/.exec(pathname);
+      if (adminDeleteUserMatch && req.method === 'DELETE') {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const uid = adminDeleteUserMatch[1];
+        db.prepare('DELETE FROM users WHERE id = ?').run(uid);
+        return sendJson(res, 200, { deleted: true }, origin);
+      }
+
+      if (pathname === '/api/admin/preview' && req.method === 'POST') {
+        if (session.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required.' }, origin);
+        const parsed = await readJsonBody(req, 8 * 1024);
+        if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
+        const uid = String(parsed.data?.userId || '').trim();
+        const target = db.prepare('SELECT id, username FROM users WHERE id = ?').get(uid);
+        if (!target) return sendJson(res, 404, { error: 'User not found.' }, origin);
+
+        const exp = Math.floor(Date.now() / 1000) + 2 * 3600;
+        const token = signSessionToken(
+          {
+            sub: target.id,
+            username: target.username,
+            role: 'admin_preview',
+            readOnly: true,
+            adminUsername: session.username,
+            exp,
+          },
+          SESSION_SECRET
+        );
+        return sendJson(
+          res,
+          200,
+          {
+            token,
+            user: {
+              id: target.id,
+              username: target.username,
+              role: 'admin_preview',
+              readOnly: true,
+              adminUsername: session.username,
+            },
+          },
+          origin
+        );
+      }
+
+      // Per-user words & statistics (available to 'user' and read-only 'admin_preview')
+      if (pathname === '/api/stats' && req.method === 'GET') {
+        if (session.role === 'admin') {
+          return sendJson(res, 400, { error: 'Use /api/admin/users/:id/stats as Admin.' }, origin);
+        }
+        const uWords = db
+          .prepare('SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC')
+          .all(session.sub)
+          .map(rowToUserWord);
+        const events = db
+          .prepare('SELECT * FROM practice_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 500')
+          .all(session.sub);
+        return sendJson(res, 200, { stats: computeUserStats(uWords, events) }, origin);
       }
 
       if (pathname === '/api/words' && req.method === 'GET') {
-        const rows = db.prepare('SELECT * FROM words ORDER BY created_at DESC LIMIT 2000').all();
-        sendJson(res, 200, { words: rows.map(rowToWord) }, origin);
-        return;
+        if (session.role === 'admin') {
+          return sendJson(res, 200, { words: [] }, origin);
+        }
+        const rows = db
+          .prepare('SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC LIMIT 2000')
+          .all(session.sub);
+        return sendJson(res, 200, { words: rows.map(rowToUserWord) }, origin);
       }
 
       if (pathname === '/api/words' && req.method === 'POST') {
+        if (session.role === 'admin') {
+          return sendJson(res, 403, { error: 'Admin manages words via /api/common-words.' }, origin);
+        }
         const parsed = await readJsonBody(req, 64 * 1024);
         if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
         const check = validateWordBody(parsed.data);
@@ -365,14 +938,66 @@ const server = http.createServer(async (req, res) => {
           explain: { attempts: 0 },
         };
 
+        // Read-only Admin Preview: simulate success with ZERO database writes
+        if (session.readOnly) {
+          return sendJson(
+            res,
+            200,
+            {
+              previewOnly: true,
+              saved: false,
+              word: { id, ...check.value, progress, createdAt: now, updatedAt: now },
+            },
+            origin
+          );
+        }
+
+        // If not sourced from an existing common word and none exists yet, contribute to common_words
+        let linkedCommonId = check.value.commonWordId;
+        if (!linkedCommonId) {
+          const existingCommon = db
+            .prepare('SELECT id FROM common_words WHERE word_lower = ? LIMIT 1')
+            .get(check.value.word.toLowerCase());
+          if (existingCommon) {
+            linkedCommonId = existingCommon.id;
+          } else {
+            linkedCommonId = `cw_${crypto.randomBytes(8).toString('hex')}`;
+            db.prepare(
+              `INSERT INTO common_words (
+                id, word, word_lower, part_of_speech, syllables, definition,
+                example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+                spelling_tip, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+                flagged_at, created_at, updated_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
+            ).run(
+              linkedCommonId,
+              check.value.word,
+              check.value.word.toLowerCase(),
+              check.value.partOfSpeech,
+              check.value.syllables,
+              check.value.definition,
+              JSON.stringify(check.value.exampleSentences),
+              JSON.stringify(check.value.distractors),
+              JSON.stringify(check.value.synonyms),
+              JSON.stringify(check.value.antonyms),
+              check.value.spellingTip,
+              session.username,
+              now,
+              now
+            );
+          }
+        }
+
         db.prepare(
-          `INSERT INTO words (
-            id, word, part_of_speech, syllables, definition,
+          `INSERT INTO user_words (
+            id, user_id, common_word_id, word, part_of_speech, syllables, definition,
             example_sentences_json, distractors_json, synonyms_json, antonyms_json,
             spelling_tip, tags_json, progress_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
           id,
+          session.sub,
+          linkedCommonId,
           check.value.word,
           check.value.partOfSpeech,
           check.value.syllables,
@@ -388,13 +1013,17 @@ const server = http.createServer(async (req, res) => {
           now
         );
 
-        const row = db.prepare('SELECT * FROM words WHERE id = ?').get(id);
-        sendJson(res, 201, { word: rowToWord(row) }, origin);
-        return;
+        const row = db
+          .prepare('SELECT * FROM user_words WHERE id = ? AND user_id = ?')
+          .get(id, session.sub);
+        return sendJson(res, 201, { word: rowToUserWord(row) }, origin);
       }
 
       const match = /^\/api\/words\/([a-zA-Z0-9_-]{4,64})(\/progress)?$/.exec(pathname);
       if (match) {
+        if (session.role === 'admin') {
+          return sendJson(res, 403, { error: 'Admin manages words via /api/common-words.' }, origin);
+        }
         const id = match[1];
         const isProgress = Boolean(match[2]);
 
@@ -405,13 +1034,49 @@ const server = http.createServer(async (req, res) => {
           if (!prog || typeof prog !== 'object') {
             return sendJson(res, 400, { error: 'Invalid progress object.' }, origin);
           }
+
+          const existingRow = db
+            .prepare('SELECT * FROM user_words WHERE id = ? AND user_id = ?')
+            .get(id, session.sub);
+          if (!existingRow) return sendJson(res, 404, { error: 'Word not found.' }, origin);
+
+          // Strict Read-Only enforcement for Admin Preview
+          if (session.readOnly) {
+            return sendJson(
+              res,
+              200,
+              {
+                previewOnly: true,
+                saved: false,
+                word: { ...rowToUserWord(existingRow), progress: prog },
+              },
+              origin
+            );
+          }
+
           const now = new Date().toISOString();
-          const info = db
-            .prepare('UPDATE words SET progress_json = ?, updated_at = ? WHERE id = ?')
-            .run(JSON.stringify(prog), now, id);
-          if (info.changes === 0) return sendJson(res, 404, { error: 'Word not found.' }, origin);
-          const row = db.prepare('SELECT * FROM words WHERE id = ?').get(id);
-          return sendJson(res, 200, { word: rowToWord(row) }, origin);
+          db.prepare(
+            'UPDATE user_words SET progress_json = ?, updated_at = ? WHERE id = ? AND user_id = ?'
+          ).run(JSON.stringify(prog), now, id, session.sub);
+
+          const ev = parsed.data?.event;
+          if (
+            ev &&
+            typeof ev === 'object' &&
+            VALID_MODES.has(ev.mode) &&
+            VALID_OUTCOMES.has(ev.outcome)
+          ) {
+            const evId = `ev_${crypto.randomBytes(8).toString('hex')}`;
+            db.prepare(
+              `INSERT INTO practice_events (id, user_id, user_word_id, word, mode, outcome, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`
+            ).run(evId, session.sub, id, existingRow.word, ev.mode, ev.outcome, now);
+          }
+
+          const row = db
+            .prepare('SELECT * FROM user_words WHERE id = ? AND user_id = ?')
+            .get(id, session.sub);
+          return sendJson(res, 200, { word: rowToUserWord(row) }, origin);
         }
 
         if (!isProgress && req.method === 'PUT') {
@@ -419,48 +1084,70 @@ const server = http.createServer(async (req, res) => {
           if (!parsed.ok) return sendJson(res, parsed.status, { error: parsed.error }, origin);
           const check = validateWordBody(parsed.data);
           if (!check.ok) return sendJson(res, 400, { error: check.error }, origin);
-          const now = new Date().toISOString();
-          const info = db
-            .prepare(
-              `UPDATE words SET
-                word = ?, part_of_speech = ?, syllables = ?, definition = ?,
-                example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
-                antonyms_json = ?, spelling_tip = ?, tags_json = ?, updated_at = ?
-              WHERE id = ?`
-            )
-            .run(
-              check.value.word,
-              check.value.partOfSpeech,
-              check.value.syllables,
-              check.value.definition,
-              JSON.stringify(check.value.exampleSentences),
-              JSON.stringify(check.value.distractors),
-              JSON.stringify(check.value.synonyms),
-              JSON.stringify(check.value.antonyms),
-              check.value.spellingTip,
-              JSON.stringify(check.value.tags),
-              now,
-              id
+
+          const existingRow = db
+            .prepare('SELECT * FROM user_words WHERE id = ? AND user_id = ?')
+            .get(id, session.sub);
+          if (!existingRow) return sendJson(res, 404, { error: 'Word not found.' }, origin);
+
+          if (session.readOnly) {
+            return sendJson(
+              res,
+              200,
+              {
+                previewOnly: true,
+                saved: false,
+                word: { ...rowToUserWord(existingRow), ...check.value },
+              },
+              origin
             );
-          if (info.changes === 0) return sendJson(res, 404, { error: 'Word not found.' }, origin);
-          const row = db.prepare('SELECT * FROM words WHERE id = ?').get(id);
-          return sendJson(res, 200, { word: rowToWord(row) }, origin);
+          }
+
+          const now = new Date().toISOString();
+          db.prepare(
+            `UPDATE user_words SET
+              word = ?, part_of_speech = ?, syllables = ?, definition = ?,
+              example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
+              antonyms_json = ?, spelling_tip = ?, tags_json = ?, updated_at = ?
+             WHERE id = ? AND user_id = ?`
+          ).run(
+            check.value.word,
+            check.value.partOfSpeech,
+            check.value.syllables,
+            check.value.definition,
+            JSON.stringify(check.value.exampleSentences),
+            JSON.stringify(check.value.distractors),
+            JSON.stringify(check.value.synonyms),
+            JSON.stringify(check.value.antonyms),
+            check.value.spellingTip,
+            JSON.stringify(check.value.tags),
+            now,
+            id,
+            session.sub
+          );
+          const row = db
+            .prepare('SELECT * FROM user_words WHERE id = ? AND user_id = ?')
+            .get(id, session.sub);
+          return sendJson(res, 200, { word: rowToUserWord(row) }, origin);
         }
 
         if (!isProgress && req.method === 'DELETE') {
-          db.prepare('DELETE FROM words WHERE id = ?').run(id);
+          if (session.readOnly) {
+            return sendJson(res, 200, { previewOnly: true, saved: false, deleted: false }, origin);
+          }
+          db.prepare('DELETE FROM user_words WHERE id = ? AND user_id = ?').run(id, session.sub);
           return sendJson(res, 200, { deleted: true }, origin);
         }
       }
 
-      // AI Proxy Endpoints
+      if (pathname === '/api/ai/usage' && req.method === 'GET') {
+        return sendJson(res, 200, getServerUsageSummary(db, aiLimits), origin);
+      }
+
+      // AI Proxy Endpoints (config-file budget limits + strict validation)
       if (pathname.startsWith('/api/ai/') && req.method === 'POST') {
         if (!GEMINI_API_KEY) {
           return sendJson(res, 503, { error: 'Set GEMINI_API_KEY in .env to enable AI features.' }, origin);
-        }
-        const ip = req.socket.remoteAddress || 'local';
-        if (!checkRateLimit(ip)) {
-          return sendJson(res, 429, { error: 'Rate limit exceeded. Please wait a few minutes.' }, origin);
         }
 
         if (pathname === '/api/ai/enrich') {
@@ -469,6 +1156,9 @@ const server = http.createServer(async (req, res) => {
           const wordCheck = validateWordText(parsed.data?.word);
           if (!wordCheck.ok) return sendJson(res, 400, { error: wordCheck.error }, origin);
           const note = sanitizeText(parsed.data?.note ?? '', 120);
+
+          const budget = checkServerAiBudget(db, aiLimits, 'enrich', recentAiTimestamps);
+          if (!budget.allowed) return sendJson(res, 429, { error: budget.reason }, origin);
 
           const payload = {
             systemInstruction: {
@@ -523,7 +1213,9 @@ const server = http.createServer(async (req, res) => {
             },
           };
 
+          pruneAndPushBurstTimestamp();
           const raw = await callGemini(GEMINI_MODEL, payload);
+          recordServerAiUsage(db, aiLimits, 'enrich', raw);
           const text = raw?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (!text) return sendJson(res, 502, { error: 'Empty AI response.' }, origin);
           const validated = validateWordBody(JSON.parse(text));
@@ -545,6 +1237,9 @@ const server = http.createServer(async (req, res) => {
           if (b64.length < 32 || !/^[A-Za-z0-9+/]+=*$/.test(b64) || (b64.length * 3) / 4 > 2.5 * 1024 * 1024) {
             return sendJson(res, 400, { error: 'Invalid or oversized audio recording.' }, origin);
           }
+
+          const budget = checkServerAiBudget(db, aiLimits, 'explain', recentAiTimestamps);
+          if (!budget.allowed) return sendJson(res, 429, { error: budget.reason }, origin);
 
           const payload = {
             systemInstruction: {
@@ -582,7 +1277,9 @@ const server = http.createServer(async (req, res) => {
             },
           };
 
+          pruneAndPushBurstTimestamp();
           const raw = await callGemini(GEMINI_MODEL, payload);
+          recordServerAiUsage(db, aiLimits, 'explain', raw);
           const text = raw?.candidates?.[0]?.content?.parts?.[0]?.text;
           if (!text) return sendJson(res, 502, { error: 'Empty evaluation from AI.' }, origin);
           const obj = JSON.parse(text);
@@ -608,7 +1305,6 @@ const server = http.createServer(async (req, res) => {
           const kind = parsed.data?.kind === 'sentence' ? 'sentence' : 'word';
           const voice = VOICES.has(parsed.data?.voice) ? parsed.data.voice : 'Kore';
 
-          // Serve from local SHA-256 disk cache if previously generated
           const hash = crypto
             .createHash('sha256')
             .update(`v2:${GEMINI_TTS_MODEL}:${kind}:${voice}:${text.toLowerCase()}`)
@@ -624,8 +1320,10 @@ const server = http.createServer(async (req, res) => {
             return;
           }
 
-          // Gemini 3.8 TTS models treat `contents` strictly as a verbatim transcript;
-          // British English accent is configured via speechConfig.languageCode.
+          const budget = checkServerAiBudget(db, aiLimits, 'tts', recentAiTimestamps);
+          if (!budget.allowed) return sendJson(res, 429, { error: budget.reason }, origin);
+
+          pruneAndPushBurstTimestamp();
           const raw = await callGemini(GEMINI_TTS_MODEL, {
             contents: [{ parts: [{ text }] }],
             generationConfig: {
@@ -636,6 +1334,7 @@ const server = http.createServer(async (req, res) => {
               },
             },
           });
+          recordServerAiUsage(db, aiLimits, 'tts', raw);
 
           const part = raw?.candidates?.[0]?.content?.parts?.[0];
           const inline = part?.inlineData || part?.inline_data;
@@ -644,9 +1343,10 @@ const server = http.createServer(async (req, res) => {
           const mime = String(inline.mimeType || inline.mime_type || 'audio/L16;rate=24000');
           const rateMatch = /rate=(\d+)/i.exec(mime);
           const rate = rateMatch ? Number(rateMatch[1]) : 24000;
-          const wav = mime.toLowerCase().includes('pcm') || mime.toLowerCase().includes('l16')
-            ? pcm16ToWav(pcm, rate)
-            : pcm;
+          const wav =
+            mime.toLowerCase().includes('pcm') || mime.toLowerCase().includes('l16')
+              ? pcm16ToWav(pcm, rate)
+              : pcm;
 
           fs.writeFileSync(cachedPath, wav);
           res.writeHead(200, {
@@ -662,6 +1362,47 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, 404, { error: 'Not found.' }, origin);
     } catch (err) {
       console.error('[wordbook-server]', err instanceof Error ? err.message : err);
+      const upStatus = err && typeof err === 'object' ? err.upstreamStatus : undefined;
+      if (upStatus === 402) {
+        sendJson(
+          res,
+          402,
+          {
+            error:
+              'Gemini returned 402 (Payment Required). Check that GEMINI_API_KEY in .env belongs to the Google AI Studio project with active prepaid credits/billing.',
+          },
+          origin
+        );
+        return;
+      }
+      if (upStatus === 401 || upStatus === 403) {
+        sendJson(
+          res,
+          502,
+          { error: 'Gemini rejected the API key (check GEMINI_API_KEY in .env).' },
+          origin
+        );
+        return;
+      }
+      if (upStatus === 429) {
+        sendJson(
+          res,
+          429,
+          { error: 'Gemini upstream rate limit reached. Please wait a moment and try again.' },
+          origin
+        );
+        return;
+      }
+      if (upStatus === 400 || upStatus === 404) {
+        const safeDetail = sanitizeText(err.upstreamDetail || '', 220);
+        sendJson(
+          res,
+          502,
+          { error: safeDetail ? `Gemini error (${upStatus}): ${safeDetail}` : `Gemini error (${upStatus}).` },
+          origin
+        );
+        return;
+      }
       sendJson(res, 500, { error: 'Internal server error.' }, origin);
     }
     return;
@@ -673,5 +1414,9 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`Wordbook 11+ server listening on http://${HOST}:${PORT}`);
   console.log(`Gemini AI: ${GEMINI_API_KEY ? 'configured' : 'not set (add GEMINI_API_KEY to .env)'}`);
-  console.log(`Passcode auth: ${APP_PASSCODE ? 'enabled' : 'disabled (LAN-open)'}`);
+  console.log(`Admin account: ${ADMIN_PIN ? `configured (${ADMIN_USERNAME})` : 'not set (add ADMIN_PIN to .env)'}`);
+  console.log(`Signup invite code: ${FAMILY_INVITE_CODE ? 'required' : 'open (max ' + aiLimits.maxNewUsersPerDay + '/day)'}`);
+  console.log(
+    `AI Limits (ai-limits.json): ${aiLimits.enabled ? `${aiLimits.perDay.totalRequests}/day, ${aiLimits.perMonth.totalRequests}/month, $${aiLimits.perMonth.estimatedCostUsd.toFixed(2)}/month` : 'DISABLED'}`
+  );
 });
