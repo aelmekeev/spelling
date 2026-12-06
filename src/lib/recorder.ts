@@ -170,11 +170,15 @@ export class VoiceRecorderSession {
       window.clearTimeout(this.stopTimer);
       this.stopTimer = null;
     }
-    if (this.recorder && this.recorder.state !== 'inactive') {
-      try {
-        this.recorder.stop();
-      } catch {
-        // ignore
+    if (this.recorder) {
+      this.recorder.ondataavailable = null;
+      this.recorder.onstop = null;
+      if (this.recorder.state !== 'inactive') {
+        try {
+          this.recorder.stop();
+        } catch {
+          // ignore
+        }
       }
     }
     this.cleanup();

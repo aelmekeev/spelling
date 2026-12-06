@@ -80,6 +80,15 @@ export function ExplainPractice({
     [settings, word.word, word.definition]
   );
 
+  const handleCancelRecording = () => {
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    setStatus('idle');
+    setSeconds(0);
+    setLevel(0);
+    setError(null);
+  };
+
   const handleToggleRecording = async () => {
     if (status === 'recording') {
       try {
@@ -112,10 +121,16 @@ export function ExplainPractice({
       setStatus('recording');
     } catch (err) {
       setStatus('idle');
+      const isDenied =
+        err instanceof DOMException
+          ? err.name === 'NotAllowedError'
+          : err instanceof Error && err.message.toLowerCase().includes('not allowed');
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not access the microphone. Check browser microphone permissions.'
+        isDenied
+          ? 'Microphone access was blocked by the browser or device. On iPad, check Settings → Privacy & Security → Microphone (and Screen Time restrictions) for your browser, then reload.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not access the microphone. Check browser microphone permissions.'
       );
     }
   };
@@ -233,18 +248,30 @@ export function ExplainPractice({
               also use it in a sentence!
             </p>
 
-            <button
-              type="button"
-              className={`btn btn-primary mic-btn ${status === 'recording' ? 'is-recording' : ''}`}
-              disabled={!aiReady || !secureOk || !micSupported || status === 'checking'}
-              onClick={() => void handleToggleRecording()}
-            >
-              {status === 'recording'
-                ? `Stop & check (${seconds}s)`
-                : status === 'checking'
-                  ? 'Listening & checking…'
-                  : 'Start recording'}
-            </button>
+            <div className="audio-controls">
+              <button
+                type="button"
+                className={`btn btn-primary mic-btn ${status === 'recording' ? 'is-recording' : ''}`}
+                disabled={!aiReady || !secureOk || !micSupported || status === 'checking'}
+                onClick={() => void handleToggleRecording()}
+              >
+                {status === 'recording'
+                  ? `Stop & check (${seconds}s)`
+                  : status === 'checking'
+                    ? 'Listening & checking…'
+                    : 'Start recording'}
+              </button>
+
+              {status === 'recording' ? (
+                <button
+                  type="button"
+                  className="btn btn-lg"
+                  onClick={handleCancelRecording}
+                >
+                  Cancel
+                </button>
+              ) : null}
+            </div>
 
             {status === 'recording' ? (
               <div className="level-meter" aria-hidden="true">
