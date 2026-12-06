@@ -11,6 +11,15 @@ A calm, distraction-free British English (`en-GB`) spelling and vocabulary web a
 - **Spaced Repetition**: Independent Leitner review tracks for Spelling and Meaning per word.
 - **High Customisation**: Edit every field of any word; switch between Warm Paper, Crisp Light, and Evening Dark themes; customise session size, reading speed, keyboard layout, and hints.
 
+## Documentation
+
+Full documentation for contributors and AI agents lives under [`docs/`](./docs/README.md):
+
+- [Functional Guide](./docs/functionality.md) — user roles, screens, practice modes, spaced repetition, and admin workflows
+- [Technical Design](./docs/technical-design.md) — architecture, module map, DB schema, REST API, Gemini & audio pipelines, deployment
+- [Architecture & Security Review](./docs/architecture-and-security-review.md) — security audit, maintainability/duplication concerns, scaling limits, and action plan
+- [Future Feature Ideas](./docs/future-ideas.md) — prioritised roadmap for 11+ study modes, parent tooling, and offline PWA support
+
 ---
 
 ## Quick Start (Local Development)
@@ -123,7 +132,7 @@ Visit `http://<your-mac-ip>:8787` from your iPad on home Wi-Fi, then in **Settin
 
 ### Option 3: Static GitHub Pages Only (Zero Backend)
 
-Publish `dist/` to GitHub Pages, open **Settings** → **This device only**, and enter your Gemini API key (stored only in that browser's `localStorage`). Use **Export JSON / Import JSON** in Word List whenever you want a backup or to copy words between devices.
+Publish `dist/` to GitHub Pages, open **Settings** → **This device only**, and enter your Gemini API key (stored only in that browser's `localStorage`). Use **Export** in Words whenever you want a JSON backup.
 
 ---
 
