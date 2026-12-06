@@ -339,7 +339,7 @@ export function WordEditorDialog({
                 style={{ flex: 1, minWidth: 200 }}
                 value={flagReason}
                 onChange={(e) => setFlagReason(e.target.value)}
-                placeholder="What looks wrong? (e.g. American spelling, wrong meaning)"
+                placeholder="What looks wrong? (e.g. spelling, wrong meaning)"
                 maxLength={160}
               />
               <button
@@ -358,7 +358,7 @@ export function WordEditorDialog({
       <div className="form-grid-2">
         <div className="field-group">
           <label htmlFor="ed-word" className="field-label">
-            Word (British English)
+            Word
           </label>
           <input
             id="ed-word"
@@ -459,7 +459,7 @@ export function WordEditorDialog({
 
       <div className="field-group">
         <label htmlFor="ed-def" className="field-label">
-          10yo-friendly definitions (one per line, ~3 recommended)
+          Definitions (one per line)
         </label>
         <textarea
           id="ed-def"
@@ -467,7 +467,7 @@ export function WordEditorDialog({
           style={{ minHeight: 110 }}
           value={definitionsText}
           onChange={(e) => setDefinitionsText(e.target.value)}
-          placeholder="Different ways to describe the meaning (or common multiple meanings). One is picked at random in Meaning mode."
+          placeholder="One definition per line (one is picked at random in Meaning mode)"
         />
       </div>
 
@@ -486,7 +486,7 @@ export function WordEditorDialog({
 
       <div className="field-group">
         <label htmlFor="ed-distractors" className="field-label">
-          Confusing multiple-choice distractors (one per line, 3–4 recommended)
+          Wrong choices for Meaning mode (one per line)
         </label>
         <textarea
           id="ed-distractors"
@@ -494,7 +494,7 @@ export function WordEditorDialog({
           style={{ minHeight: 110 }}
           value={distractorsText}
           onChange={(e) => setDistractorsText(e.target.value)}
-          placeholder="Plausible wrong meanings with matching grammar and length"
+          placeholder="Plausible wrong meanings"
         />
       </div>
 

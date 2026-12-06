@@ -1,11 +1,19 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { validateWordPayload, validateWordText } from '../../shared/validation.ts';
 import { speakText } from '../lib/audio.ts';
-import { getTrackMasteryLabel } from '../lib/spacedRepetition.ts';
+import { getTrackMasteryLabel, type MasteryLabel } from '../lib/spacedRepetition.ts';
 import { enrichWordWithAi, isAiAvailable, lookupCommonWord } from '../lib/storage/adapter.ts';
 import type { AppSettings, CommonWordEntry, WordEntry } from '../types/word.ts';
 import { AddByTagDialog } from './AddByTagDialog.tsx';
 import { ModalDialog } from './ModalDialog.tsx';
+
+const PAGE_SIZE = 100;
+const MASTERY_LEVELS: MasteryLabel[] = ['New', 'Learning', 'Familiar', 'Mastered'];
+
+type ProgressFilter =
+  | '__all__'
+  | `spelling:${MasteryLabel}`
+  | `meaning:${MasteryLabel}`;
 
 interface WordLibraryProps {
   words: WordEntry[];
@@ -22,7 +30,6 @@ interface WordLibraryProps {
   onQuickSaveWord: (input: Parameters<typeof validateWordPayload>[0]) => Promise<void>;
   onEditWord: (word: WordEntry) => void;
   onDeleteWord: (id: string) => Promise<void>;
-  onImportWords: (words: WordEntry[]) => Promise<void>;
   onLoadStarterWords: () => Promise<void>;
 }
 
@@ -35,7 +42,6 @@ export function WordLibrary({
   onQuickSaveWord,
   onEditWord,
   onDeleteWord,
-  onImportWords,
   onLoadStarterWords,
 }: WordLibraryProps) {
   const [quickWord, setQuickWord] = useState('');
@@ -43,10 +49,12 @@ export function WordLibrary({
   const [quickError, setQuickError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('__all__');
+  const [progressFilter, setProgressFilter] = useState<ProgressFilter>('__all__');
+  const [page, setPage] = useState(1);
   const [deleteTarget, setDeleteTarget] = useState<WordEntry | null>(null);
   const [addByTagOpen, setAddByTagOpen] = useState(false);
-  const [importStatus, setImportStatus] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const listTopRef = useRef<HTMLDivElement | null>(null);
 
   const aiReady = isAiAvailable(settings);
 
@@ -64,14 +72,41 @@ export function WordLibrary({
       if (tagFilter !== '__all__' && !w.tags.some((t) => t === tagFilter)) {
         return false;
       }
+      if (progressFilter !== '__all__') {
+        const [track, level] = progressFilter.split(':') as ['spelling' | 'meaning', MasteryLabel];
+        const current = getTrackMasteryLabel(
+          track === 'spelling' ? w.progress.spelling : w.progress.meaning
+        );
+        if (current !== level) return false;
+      }
       if (!q) return true;
       return (
         w.word.toLowerCase().includes(q) ||
         w.definition.toLowerCase().includes(q) ||
+        (w.definitions ?? []).some((d) => d.toLowerCase().includes(q)) ||
         w.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [words, search, tagFilter]);
+  }, [words, search, tagFilter, progressFilter]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, tagFilter, progressFilter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const pageStart = (currentPage - 1) * PAGE_SIZE;
+  const pageEnd = Math.min(pageStart + PAGE_SIZE, filtered.length);
+  const visibleWords = useMemo(
+    () => filtered.slice(pageStart, pageEnd),
+    [filtered, pageStart, pageEnd]
+  );
+
+  const goToPage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(totalPages, nextPage));
+    setPage(clamped);
+    listTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -138,48 +173,6 @@ export function WordLibrary({
     URL.revokeObjectURL(url);
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setImportStatus('Import file is too large (max 2 MB).');
-      return;
-    }
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as { words?: unknown[] } | unknown[];
-      const list = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.words) ? parsed.words : [];
-      const valid: WordEntry[] = [];
-      for (const item of list) {
-        const check = validateWordPayload(item);
-        if (check.ok) {
-          const rec = item as Partial<WordEntry>;
-          const now = new Date().toISOString();
-          valid.push({
-            id: rec.id && /^[a-zA-Z0-9_-]{4,64}$/.test(rec.id) ? rec.id : `w_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
-            ...check.value,
-            progress: rec.progress ?? {
-              spelling: { box: 0, streak: 0, attempts: 0, correct: 0, nextReviewAt: now },
-              meaning: { box: 0, streak: 0, attempts: 0, correct: 0, nextReviewAt: now },
-              explain: { attempts: 0 },
-            },
-            createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : now,
-            updatedAt: now,
-          });
-        }
-      }
-      if (valid.length === 0) {
-        setImportStatus('No valid words found in that JSON file.');
-        return;
-      }
-      await onImportWords(valid);
-      setImportStatus(`Imported ${valid.length} word${valid.length === 1 ? '' : 's'}.`);
-    } catch {
-      setImportStatus('Could not read that file. Please choose a valid Wordbook JSON backup.');
-    }
-  };
-
   const badgeClassFor = (label: string) =>
     label === 'Mastered'
       ? 'badge-mastered'
@@ -191,46 +184,29 @@ export function WordLibrary({
 
   return (
     <div className="dashboard-stack">
-      <div className="hero-row">
-        <div>
-          <h1 id="main-heading" className="page-title" tabIndex={-1}>
-            Word List
-          </h1>
-          <p className="page-subtitle">
-            Add words as you discover them. Every definition, sentence, and option is editable.
-          </p>
-        </div>
+      <h1 id="main-heading" className="visually-hidden" tabIndex={-1}>
+        Words
+      </h1>
+
+      <div className="toolbar">
         <div className="toolbar-group">
+          <button type="button" className="btn" onClick={onAddWordClick}>
+            Advanced add
+          </button>
           {settings.backendMode === 'remote-server' ? (
             <button
               type="button"
-              className="btn btn-soft"
+              className="btn"
               onClick={() => setAddByTagOpen(true)}
             >
-              Add by tag
+              Bulk add
             </button>
           ) : null}
-          <button type="button" className="btn btn-primary" onClick={onAddWordClick}>
-            + Add &amp; customise
-          </button>
+        </div>
+        <div className="toolbar-group">
           <button type="button" className="btn btn-sm" onClick={handleExport} disabled={words.length === 0}>
-            Export JSON
+            Export
           </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            Import JSON
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="application/json,.json"
-            className="visually-hidden"
-            onChange={(e) => void handleImportFile(e)}
-            aria-label="Import words from JSON file"
-          />
         </div>
       </div>
 
@@ -264,34 +240,28 @@ export function WordLibrary({
                 : 'Add word'}
           </button>
         </div>
-        <p className="field-hint" style={{ marginTop: 8 }}>
-          {aiReady
-            ? 'Gemini will automatically create a British 10yo-friendly meaning, example sentences, spelling tip, and 4 tricky choices.'
-            : 'No Gemini key/server configured yet — word will be added blank so you can edit it, or connect Gemini in Settings for auto-fill.'}
-        </p>
         {quickError ? (
           <div className="inline-banner inline-banner-error" role="alert" style={{ marginTop: 10 }}>
             {quickError}
           </div>
         ) : null}
-        {importStatus ? (
+        {statusMessage ? (
           <div className="inline-banner inline-banner-info" style={{ marginTop: 10 }}>
-            {importStatus}
+            {statusMessage}
           </div>
         ) : null}
       </form>
 
       {/* Search & Filter */}
-      <div className="toolbar">
-        <div className="toolbar-group" style={{ flex: 1 }}>
+      <div className="toolbar" ref={listTopRef}>
+        <div className="toolbar-group words-filter-group" style={{ flex: 1 }}>
           <label htmlFor="word-search" className="visually-hidden">
             Search words
           </label>
           <input
             id="word-search"
             type="search"
-            className="text-input"
-            style={{ maxWidth: 320 }}
+            className="text-input words-search-input"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search words or meanings…"
@@ -317,9 +287,41 @@ export function WordLibrary({
               </select>
             </>
           ) : null}
+          <label htmlFor="word-progress-filter" className="visually-hidden">
+            Filter by progress
+          </label>
+          <select
+            id="word-progress-filter"
+            className="select-input"
+            style={{ width: 'auto' }}
+            value={progressFilter}
+            onChange={(e) => setProgressFilter(e.target.value as ProgressFilter)}
+          >
+            <option value="__all__">All progress</option>
+            <optgroup label="Spelling">
+              {MASTERY_LEVELS.map((level) => (
+                <option key={`spelling:${level}`} value={`spelling:${level}`}>
+                  Spelling: {level}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Meaning">
+              {MASTERY_LEVELS.map((level) => (
+                <option key={`meaning:${level}`} value={`meaning:${level}`}>
+                  Meaning: {level}
+                </option>
+              ))}
+            </optgroup>
+          </select>
         </div>
         <span className="field-hint">
-          Showing {filtered.length} of {words.length}
+          {filtered.length === 0
+            ? `Showing 0 of ${words.length}`
+            : totalPages > 1
+              ? filtered.length === words.length
+                ? `Showing ${pageStart + 1}–${pageEnd} of ${words.length}`
+                : `Showing ${pageStart + 1}–${pageEnd} of ${filtered.length} (${words.length} total)`
+              : `Showing ${filtered.length} of ${words.length}`}
         </span>
       </div>
 
@@ -333,73 +335,98 @@ export function WordLibrary({
       ) : filtered.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0, color: 'var(--ink-muted)' }}>
-            No words match “{search}”.
+            {search.trim()
+              ? `No words match “${search.trim()}” with the current filters.`
+              : 'No words match the current filters.'}
           </p>
         </div>
       ) : (
-        <ul className="word-list" role="list">
-          {filtered.map((w) => {
-            const spLabel = getTrackMasteryLabel(w.progress.spelling);
-            const mnLabel = getTrackMasteryLabel(w.progress.meaning);
-            return (
-              <li key={w.id} className="word-row">
-                <div className="word-row-main">
-                  <div className="word-row-title">
-                    <span className="word-row-word">{w.word}</span>
-                    {w.partOfSpeech !== 'other' ? (
-                      <span className="field-hint">{w.partOfSpeech}</span>
-                    ) : null}
-                    {w.syllables ? <span className="field-hint">· {w.syllables}</span> : null}
+        <>
+          <ul className="word-list" role="list">
+            {visibleWords.map((w) => {
+              const spLabel = getTrackMasteryLabel(w.progress.spelling);
+              const mnLabel = getTrackMasteryLabel(w.progress.meaning);
+              return (
+                <li key={w.id} className="word-row">
+                  <div className="word-row-main">
+                    <div className="word-row-title">
+                      <span className="word-row-word">{w.word}</span>
+                      {w.partOfSpeech !== 'other' ? (
+                        <span className="field-hint">{w.partOfSpeech}</span>
+                      ) : null}
+                      {w.syllables ? <span className="field-hint">· {w.syllables}</span> : null}
+                    </div>
+                    <p className="word-row-def">
+                      {w.definition || 'No definition yet — click Edit to add or auto-fill.'}
+                    </p>
+                    <div className="word-row-badges">
+                      <span className={`badge ${badgeClassFor(spLabel)}`}>Spelling: {spLabel}</span>
+                      <span className={`badge ${badgeClassFor(mnLabel)}`}>Meaning: {mnLabel}</span>
+                      {w.distractors.length < 3 ? (
+                        <span className="badge">Needs distractors</span>
+                      ) : null}
+                      {w.tags.map((t) => (
+                        <span key={t} className="badge">
+                          {t}
+                        </span>
+                      ))}
+                    </div>
                   </div>
-                  <p className="word-row-def">
-                    {w.definition || 'No definition yet — click Edit to add or auto-fill.'}
-                  </p>
-                  <div className="word-row-badges">
-                    <span className={`badge ${badgeClassFor(spLabel)}`}>Spelling: {spLabel}</span>
-                    <span className={`badge ${badgeClassFor(mnLabel)}`}>Meaning: {mnLabel}</span>
-                    {(w.definitions?.length ?? 0) > 1 ? (
-                      <span className="badge">{w.definitions.length} descriptions</span>
-                    ) : null}
-                    {w.distractors.length < 3 ? (
-                      <span className="badge">Needs distractors</span>
-                    ) : null}
-                    {w.tags.map((t) => (
-                      <span key={t} className="badge">
-                        {t}
-                      </span>
-                    ))}
+                  <div className="word-row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void speakText({ text: w.word, kind: 'word', settings })}
+                      aria-label={`Say ${w.word}`}
+                    >
+                      Say
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onEditWord(w)}
+                      aria-label={`Edit ${w.word}`}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-danger"
+                      onClick={() => setDeleteTarget(w)}
+                      aria-label={`Delete ${w.word}`}
+                    >
+                      Delete
+                    </button>
                   </div>
-                </div>
-                <div className="word-row-actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => void speakText({ text: w.word, kind: 'word', settings })}
-                    aria-label={`Say ${w.word}`}
-                  >
-                    Say
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onEditWord(w)}
-                    aria-label={`Edit ${w.word}`}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    onClick={() => setDeleteTarget(w)}
-                    aria-label={`Delete ${w.word}`}
-                  >
-                    Delete
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+
+          {totalPages > 1 ? (
+            <nav className="pagination-bar" aria-label="Word list pages">
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={currentPage <= 1}
+                onClick={() => goToPage(currentPage - 1)}
+              >
+                ← Previous
+              </button>
+              <span className="pagination-status">
+                Page {currentPage} of {totalPages}
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={currentPage >= totalPages}
+                onClick={() => goToPage(currentPage + 1)}
+              >
+                Next →
+              </button>
+            </nav>
+          ) : null}
+        </>
       )}
 
       <AddByTagDialog
@@ -422,7 +449,7 @@ export function WordLibrary({
             parts.push(`${skippedCount} already tagged`);
           }
           const summary = parts.length > 0 ? parts.join(', ') : `all words from “${tag}” already in your list`;
-          setImportStatus(previewOnly ? `Preview only (not saved): ${summary}.` : `Updated from “${tag}”: ${summary}.`);
+          setStatusMessage(previewOnly ? `Preview only (not saved): ${summary}.` : `Updated from “${tag}”: ${summary}.`);
         }}
       />
 

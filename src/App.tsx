@@ -283,11 +283,6 @@ export function App() {
     setLiveStatus(`Loaded ${fresh.length} starter 11+ words.`);
   };
 
-  const handleImportWords = async (imported: WordEntry[]) => {
-    await importWordsBatch(settings, imported);
-    await refreshWords(settings);
-  };
-
   const startSession = (config: LastSessionConfig) => {
     const cards = buildPracticeSession({
       words,
@@ -376,6 +371,7 @@ export function App() {
         activeTab={activeTab}
         adminTab={adminTab}
         inSession={inSession}
+        hideNav={needsLogin || authChecking}
         wordCount={words.length}
         authUser={authUser}
         onSelectTab={(tab) => {
@@ -420,7 +416,6 @@ export function App() {
           <AuthScreen
             settings={settings}
             onAuthenticated={handleAuthenticated}
-            onOpenSettings={() => setSettingsOpen(true)}
           />
         ) : isAdmin ? (
           <AdminDashboard
@@ -530,7 +525,6 @@ export function App() {
               setEditorOpen(true);
             }}
             onDeleteWord={handleDeleteWord}
-            onImportWords={handleImportWords}
             onLoadStarterWords={handleLoadStarterWords}
           />
         ) : activeTab === 'stats' ? (

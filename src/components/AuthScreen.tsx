@@ -6,10 +6,9 @@ import type { AppSettings, AuthUser } from '../types/word.ts';
 interface AuthScreenProps {
   settings: AppSettings;
   onAuthenticated: (token: string, user: AuthUser) => void;
-  onOpenSettings: () => void;
 }
 
-export function AuthScreen({ settings, onAuthenticated, onOpenSettings }: AuthScreenProps) {
+export function AuthScreen({ settings, onAuthenticated }: AuthScreenProps) {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [pin, setPin] = useState('');
@@ -249,9 +248,6 @@ export function AuthScreen({ settings, onAuthenticated, onOpenSettings }: AuthSc
                 : tab === 'login'
                   ? 'Sign in'
                   : 'Create account'}
-            </button>
-            <button type="button" className="btn btn-sm" onClick={onOpenSettings}>
-              Connection settings
             </button>
           </div>
         </form>

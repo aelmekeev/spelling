@@ -136,7 +136,7 @@ export function AddByTagDialog({
   return (
     <ModalDialog
       open={open}
-      title="Add words by tag"
+      title="Bulk add"
       onClose={onClose}
       footer={
         <>

@@ -25,19 +25,23 @@ function formatOutcome(outcome: string): { label: string; cls: string } {
 export function StatsView({ title, subtitle, stats, onBack }: StatsViewProps) {
   return (
     <div className="dashboard-stack">
-      <div className="hero-row">
-        <div>
-          <h1 id="main-heading" className="page-title" tabIndex={-1}>
-            {title}
-          </h1>
-          {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
-        </div>
-        {onBack ? (
+      {onBack ? (
+        <div className="hero-row">
+          <div>
+            <h1 id="main-heading" className="page-title" tabIndex={-1}>
+              {title}
+            </h1>
+            {subtitle ? <p className="page-subtitle">{subtitle}</p> : null}
+          </div>
           <button type="button" className="btn" onClick={onBack}>
             ← Back
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : (
+        <h1 id="main-heading" className="visually-hidden" tabIndex={-1}>
+          {title}
+        </h1>
+      )}
 
       <div className="stats-strip" aria-label="Progress overview">
         <div className="stat-tile">

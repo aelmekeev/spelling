@@ -25,23 +25,23 @@ const MODE_OPTIONS: Array<{
   {
     id: 'spelling',
     title: 'Spelling',
-    desc: 'Hear the word and type it using the hint-free keyboard.',
+    desc: 'Listen & type without hints.',
   },
   {
     id: 'meaning',
     title: 'Meaning',
-    desc: 'Pick the right definition from 4 tricky 11+ choices.',
+    desc: 'Pick the right meaning.',
   },
   {
     id: 'mixed',
-    title: 'Mixed Review',
-    desc: 'Alternates between spelling and meaning based on what needs practice.',
+    title: 'Mixed',
+    desc: 'Spelling & meaning mix.',
   },
   {
     id: 'explain',
-    title: 'Explain Aloud',
-    desc: 'Record your own explanation and get calm tutor feedback.',
-    badge: 'Experimental',
+    title: 'Explain',
+    desc: 'Speak it aloud for AI check.',
+    badge: 'Beta',
   },
 ];
 
@@ -54,8 +54,7 @@ export function HomeDashboard({
 }: HomeDashboardProps) {
   const [mode, setMode] = useState<PracticeMode>('spelling');
   const [count, setCount] = useState<number>(settings.defaultSessionSize);
-  const [tagFilter, setTagFilter] = useState<string>('__all__');
-  const [trickyOnly, setTrickyOnly] = useState(false);
+  const [listFilter, setListFilter] = useState<string>('__all__');
 
   const stats = useMemo(() => computeLibraryStats(words), [words]);
 
@@ -69,26 +68,28 @@ export function HomeDashboard({
 
   const canStart = words.length > 0;
 
+  const launchSession = (selectedMode: PracticeMode) => {
+    if (!canStart) return;
+    unlockAudio();
+    const trickyOnly = listFilter === '__tricky__';
+    onStartSession({
+      mode: selectedMode,
+      count,
+      tagFilter: trickyOnly ? '__all__' : listFilter,
+      trickyOnly,
+    });
+  };
+
   return (
     <div className="dashboard-stack">
-      <div className="hero-row">
-        <div>
-          <h1 id="main-heading" className="page-title" tabIndex={-1}>
-            Ready for a short practice?
-          </h1>
-          <p className="page-subtitle">
-            Quiet, focused 11+ vocabulary sessions tailored to your own word list.
-          </p>
-        </div>
-        <button type="button" className="btn btn-soft" onClick={onQuickAddWord}>
-          + Add a word
-        </button>
-      </div>
+      <h1 id="main-heading" className="visually-hidden" tabIndex={-1}>
+        Practice
+      </h1>
 
       <div className="stats-strip" aria-label="Wordbook summary">
         <div className="stat-tile">
           <div className="stat-value">{stats.total}</div>
-          <div className="stat-label">Words in notebook</div>
+          <div className="stat-label">Words</div>
         </div>
         <div className="stat-tile">
           <div className="stat-value">{stats.dueSpelling}</div>
@@ -110,8 +111,8 @@ export function HomeDashboard({
             Your wordbook is empty
           </h2>
           <p className="page-subtitle" style={{ marginBottom: 18 }}>
-            Add your first word one by one, or load 6 example UK 11+ words to try out the spelling
-            keyboard and meaning quiz right away.
+            Add your first word, or load 6 example UK 11+ words to try out the spelling keyboard and
+            meaning quiz right away.
           </p>
           <div className="toolbar-group">
             <button type="button" className="btn btn-primary" onClick={onQuickAddWord}>
@@ -124,26 +125,40 @@ export function HomeDashboard({
         </section>
       ) : (
         <section className="card" aria-label="Choose a practice session">
-          <h2 style={{ margin: '0 0 14px', fontSize: '1.05rem', fontWeight: 700 }}>
-            1. Choose practice mode
-          </h2>
+          <div className="mode-section-head">
+            <h2 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 700 }}>
+              Choose practice mode
+            </h2>
+            <span className="field-hint">Tap selected mode again to start</span>
+          </div>
 
           <div className="mode-grid" role="group" aria-label="Practice modes">
-            {MODE_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                className="mode-card"
-                aria-pressed={mode === opt.id}
-                onClick={() => setMode(opt.id)}
-              >
-                <span className="mode-card-title">
-                  {opt.title}
-                  {opt.badge ? <span className="badge badge-experimental">{opt.badge}</span> : null}
-                </span>
-                <span className="mode-card-desc">{opt.desc}</span>
-              </button>
-            ))}
+            {MODE_OPTIONS.map((opt) => {
+              const isSelected = mode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className="mode-card"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    if (isSelected) {
+                      launchSession(opt.id);
+                    } else {
+                      setMode(opt.id);
+                    }
+                  }}
+                >
+                  <span className="mode-card-title">
+                    {opt.title}
+                    {opt.badge ? (
+                      <span className="badge badge-experimental">{opt.badge}</span>
+                    ) : null}
+                  </span>
+                  <span className="mode-card-desc">{opt.desc}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="session-controls">
@@ -165,7 +180,7 @@ export function HomeDashboard({
               </select>
             </div>
 
-            {allTags.length > 0 ? (
+            {allTags.length > 0 || stats.trickyCount > 0 ? (
               <div className="field-group">
                 <label htmlFor="session-tag" className="field-label">
                   Word list / tag
@@ -173,10 +188,15 @@ export function HomeDashboard({
                 <select
                   id="session-tag"
                   className="select-input"
-                  value={tagFilter}
-                  onChange={(e) => setTagFilter(e.target.value)}
+                  value={listFilter}
+                  onChange={(e) => setListFilter(e.target.value)}
                 >
                   <option value="__all__">All words</option>
+                  {stats.trickyCount > 0 ? (
+                    <option value="__tricky__">
+                      Tricky words only ({stats.trickyCount})
+                    </option>
+                  ) : null}
                   {allTags.map((tag) => (
                     <option key={tag} value={tag}>
                       {tag}
@@ -186,26 +206,12 @@ export function HomeDashboard({
               </div>
             ) : null}
 
-            {stats.trickyCount > 0 ? (
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={trickyOnly}
-                  onChange={(e) => setTrickyOnly(e.target.checked)}
-                />
-                <span>Tricky words only ({stats.trickyCount})</span>
-              </label>
-            ) : null}
-
-            <div style={{ marginLeft: 'auto' }}>
+            <div className="session-start-wrap">
               <button
                 type="button"
                 className="btn btn-primary btn-lg"
                 disabled={!canStart}
-                onClick={() => {
-                  unlockAudio();
-                  onStartSession({ mode, count, tagFilter, trickyOnly });
-                }}
+                onClick={() => launchSession(mode)}
               >
                 Start session
               </button>
