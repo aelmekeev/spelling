@@ -26,6 +26,7 @@ import {
 } from '../shared/validation.ts';
 import { pcm16ToWav } from '../shared/wav.ts';
 import { diffSpelling, isSpellingExactMatch, maskWordInSentence } from '../src/lib/diff.ts';
+import { buildMeaningChoices } from '../src/lib/meaningOptions.ts';
 import { buildPracticeSession, updateWordProgressForMode } from '../src/lib/spacedRepetition.ts';
 import { createStarterWords } from '../src/lib/starterWords.ts';
 
@@ -299,5 +300,40 @@ describe('multi-user auth, PIN hashing & session tokens', () => {
 
     // Expired token must fail
     expect(await verifySessionToken(token, secret, nowSec + 4000)).toBeNull();
+  });
+});
+
+describe('meaning mode option builder with unmastered peer words', () => {
+  it('mixes 0, 1, or 2 unmastered peer definitions while excluding mastered words and synonyms', () => {
+    const words = createStarterWords();
+    // Mark "reluctant" as mastered (box 3) so it should NOT be picked as an unmastered peer
+    const mastered = words.find((w) => w.word === 'reluctant')!;
+    mastered.progress.meaning.box = 3;
+
+    const target = words.find((w) => w.word === 'benevolent')!;
+    // Add "imminent" as a fake synonym to verify synonym exclusion works
+    const targetWithSyn = { ...target, synonyms: [...target.synonyms, 'imminent'] };
+    const pool = words.map((w) => (w.id === target.id ? targetWithSyn : w));
+
+    // rng() = 0.0 -> 0 unmastered peers
+    const zeroPeers = buildMeaningChoices(targetWithSyn, pool, () => 0.0);
+    expect(zeroPeers.length).toBe(4);
+    expect(zeroPeers.filter((o) => o.isCorrect).length).toBe(1);
+    expect(zeroPeers.filter((o) => Boolean(o.sourceWord)).length).toBe(0);
+
+    // rng() = 0.5 -> 1 unmastered peer (prefers matching adjective: "mischievous", skips mastered "reluctant" & synonym "imminent")
+    const onePeer = buildMeaningChoices(targetWithSyn, pool, () => 0.5);
+    expect(onePeer.length).toBe(4);
+    const peer1 = onePeer.filter((o) => Boolean(o.sourceWord));
+    expect(peer1.length).toBe(1);
+    expect(peer1[0].sourceWord).toBe('mischievous');
+
+    // rng() = 0.9 -> 2 unmastered peers (1 same-POS adjective + 1 other unmastered word; never mastered "reluctant" or synonym "imminent")
+    const twoPeers = buildMeaningChoices(targetWithSyn, pool, () => 0.9);
+    expect(twoPeers.length).toBe(4);
+    const peers2 = twoPeers.filter((o) => Boolean(o.sourceWord));
+    expect(peers2.length).toBe(2);
+    expect(peers2.some((p) => p.sourceWord === 'reluctant')).toBe(false);
+    expect(peers2.some((p) => p.sourceWord === 'imminent')).toBe(false);
   });
 });

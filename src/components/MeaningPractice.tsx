@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { speakText, stopSpeaking } from '../lib/audio.ts';
+import { buildMeaningChoices, type MeaningChoiceOption } from '../lib/meaningOptions.ts';
 import type { AppSettings, WordEntry } from '../types/word.ts';
 
 interface MeaningPracticeProps {
@@ -9,22 +10,7 @@ interface MeaningPracticeProps {
   onComplete: (outcome: 'correct' | 'hinted' | 'incorrect', detail?: string) => void;
 }
 
-interface ChoiceOption {
-  id: string;
-  text: string;
-  isCorrect: boolean;
-}
-
 const CHOICE_LABELS = ['A', 'B', 'C', 'D'] as const;
-
-function shuffle<T>(items: T[]): T[] {
-  const arr = [...items];
-  for (let i = arr.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
-}
 
 export function MeaningPractice({
   word,
@@ -40,40 +26,11 @@ export function MeaningPractice({
 
   const sentence = word.exampleSentences[0] ?? '';
 
-  const options = useMemo<ChoiceOption[]>(() => {
-    const chosenDistractors = shuffle(word.distractors).slice(0, 3);
-
-    // If a manually added word has fewer than 3 distractors, borrow definitions from other words
-    if (chosenDistractors.length < 3) {
-      const fallbacks = shuffle(
-        allWords
-          .filter(
-            (other) =>
-              other.id !== word.id &&
-              other.definition.trim() &&
-              other.definition.trim().toLowerCase() !== word.definition.trim().toLowerCase()
-          )
-          .map((other) => other.definition.trim())
-      );
-      for (const fb of fallbacks) {
-        if (chosenDistractors.length >= 3) break;
-        if (!chosenDistractors.some((d) => d.toLowerCase() === fb.toLowerCase())) {
-          chosenDistractors.push(fb);
-        }
-      }
-    }
-
-    const combined: ChoiceOption[] = [
-      { id: 'correct', text: word.definition, isCorrect: true },
-      ...chosenDistractors.map((text, idx) => ({
-        id: `d_${idx}`,
-        text,
-        isCorrect: false,
-      })),
-    ];
-
-    return shuffle(combined);
-  }, [word.id, word.definition, word.distractors, allWords]);
+  const options = useMemo<MeaningChoiceOption[]>(
+    () => buildMeaningChoices(word, allWords),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [word.id]
+  );
 
   useEffect(() => {
     setSelectedId(null);
@@ -200,7 +157,14 @@ export function MeaningPractice({
                 <span className="choice-letter" aria-hidden="true">
                   {CHOICE_LABELS[idx] ?? idx + 1}
                 </span>
-                <span>{opt.text}</span>
+                <span>
+                  {opt.text}
+                  {revealed && opt.sourceWord ? (
+                    <span className="field-hint" style={{ display: 'block', marginTop: 3 }}>
+                      Meaning of “{opt.sourceWord}”
+                    </span>
+                  ) : null}
+                </span>
               </button>
             );
           })}
@@ -214,7 +178,9 @@ export function MeaningPractice({
                   ? usedSentenceClue
                     ? 'Correct — good use of the sentence clue'
                     : 'Correct meaning'
-                  : 'Not quite — take a moment to read the true meaning'}
+                  : selectedOption?.sourceWord
+                    ? `Not quite — that’s the meaning of “${selectedOption.sourceWord}”`
+                    : 'Not quite — take a moment to read the true meaning'}
               </strong>
               <button
                 type="button"
