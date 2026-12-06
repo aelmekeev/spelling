@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { speakText, stopSpeaking } from '../lib/audio.ts';
 import { diffSpelling, isSpellingExactMatch, maskWordInSentence } from '../lib/diff.ts';
 import type { AppSettings, WordEntry } from '../types/word.ts';
@@ -23,6 +23,7 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
   const [retypeSuccess, setRetypeSuccess] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
+  const letterDisplayRef = useRef<HTMLDivElement | null>(null);
   const [sentenceIndex] = useState(() =>
     word.exampleSentences.length > 0
       ? Math.floor(Math.random() * word.exampleSentences.length)
@@ -123,8 +124,17 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
     onComplete(outcome, wasFirstTryCorrect ? undefined : `Typed "${firstAttempt}"`);
   };
 
+  useEffect(() => {
+    if (stage === 'retype') {
+      letterDisplayRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [stage]);
+
+  const showKeyboard = stage !== 'done';
+
   return (
-    <section className="card" aria-label="Spelling practice">
+    <div className={showKeyboard ? 'spelling-practice-wrap spelling-practice-has-dock' : 'spelling-practice-wrap'}>
+      <section className="card" aria-label="Spelling practice">
       <div className="spelling-prompt-area">
         <span className="spelling-stage-label">
           {stage === 'retype'
@@ -255,6 +265,7 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
         {/* Non-editable letter display — prevents iPadOS from opening the native keyboard */}
         {stage !== 'done' ? (
           <div
+            ref={letterDisplayRef}
             className="letter-display"
             aria-live="polite"
             aria-label={typed ? `Typed letters: ${typed}` : 'No letters typed yet'}
@@ -341,17 +352,24 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
               </p>
             ) : null}
           </div>
-        ) : (
-          <CustomKeyboard
-            value={typed}
-            layout={settings.keyboardLayout}
-            submitLabel={stage === 'retype' ? 'Lock in' : 'Check spelling'}
-            showPunctuation={word.word.includes('-') || word.word.includes("'")}
-            onChange={setTyped}
-            onSubmit={handleSubmit}
-          />
-        )}
+        ) : null}
       </div>
     </section>
+
+      {showKeyboard ? (
+        <div className="spelling-keyboard-dock">
+          <div className="spelling-keyboard-dock-inner">
+            <CustomKeyboard
+              value={typed}
+              layout={settings.keyboardLayout}
+              submitLabel={stage === 'retype' ? 'Lock in' : 'Check spelling'}
+              showPunctuation={word.word.includes('-') || word.word.includes("'")}
+              onChange={setTyped}
+              onSubmit={handleSubmit}
+            />
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }
