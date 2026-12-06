@@ -2,17 +2,17 @@
   "enabled": true,
   "maxNewUsersPerDay": 3,
   "burstWindowMinutes": 10,
-  "maxRequestsPerBurstWindow": 20,
+  "maxRequestsPerBurstWindow": 300,
   "perDay": {
-    "totalRequests": 100,
-    "enrichRequests": 50,
-    "ttsRequests": 50,
-    "explainRequests": 50,
-    "estimatedTokens": 200000
+    "totalRequests": 800,
+    "enrichRequests": 550,
+    "ttsRequests": 250,
+    "explainRequests": 60,
+    "estimatedTokens": 1200000
   },
   "perMonth": {
-    "totalRequests": 1000,
-    "estimatedTokens": 2000000,
+    "totalRequests": 3000,
+    "estimatedTokens": 4000000,
     "estimatedCostUsd": 5.0
   },
   "pricingUsdPer1M": {

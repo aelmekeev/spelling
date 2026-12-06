@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import aiLimits from '../../ai-limits.json';
 import { sanitizePlainText } from '../../shared/validation.ts';
 import { parseBulkWordsInput, runWithRetries } from '../lib/bulkImport.ts';
 import { enrichWordWithAi, isAiAvailable } from '../lib/storage/adapter.ts';
@@ -303,11 +304,15 @@ export function AdminBulkAddDialog({
         </div>
       ) : null}
 
-      {parsed.valid.length > 20 && !running && !finished ? (
+      {(parsed.valid.length > aiLimits.maxRequestsPerBurstWindow ||
+        parsed.valid.length > aiLimits.perDay.enrichRequests) &&
+      !running &&
+      !finished ? (
         <div className="inline-banner inline-banner-info">
-          Note: <code>ai-limits.json</code> currently caps short-term bursts at 20 requests per 10
-          minutes and 25 auto-fills/day. Raise those limits in <code>ai-limits.json</code> (and
-          restart/redeploy) before importing a large list.
+          Note: <code>ai-limits.json</code> currently caps short-term bursts at{' '}
+          {aiLimits.maxRequestsPerBurstWindow} requests per {aiLimits.burstWindowMinutes} minutes
+          and {aiLimits.perDay.enrichRequests} auto-fills/day. Raise those limits in{' '}
+          <code>ai-limits.json</code> (and restart/redeploy) before importing a larger list.
         </div>
       ) : null}
 

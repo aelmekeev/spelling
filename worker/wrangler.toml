@@ -13,10 +13,10 @@ GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts"
 # Set AI_DISABLED = "true" as an immediate kill-switch if needed.
 AI_DISABLED = "false"
 MAX_NEW_USERS_PER_DAY = "3"
-AI_RATE_LIMIT_PER_10M = "20"
-AI_MAX_DAILY_REQUESTS = "60"
-AI_MAX_MONTHLY_REQUESTS = "600"
-AI_MAX_MONTHLY_COST_USD = "2.0"
+AI_RATE_LIMIT_PER_10M = "300"
+AI_MAX_DAILY_REQUESTS = "800"
+AI_MAX_MONTHLY_REQUESTS = "3000"
+AI_MAX_MONTHLY_COST_USD = "5.0"
 
 # Create your D1 database once with:
 #   npx wrangler d1 create wordbook-11plus
