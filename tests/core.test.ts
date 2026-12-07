@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTH_THROTTLE,
+  getInviteThrottleBuckets,
+  getLoginThrottleBuckets,
   hashPin,
+  isAuthAttemptThrottled,
   isReservedUsername,
   isTokenVersionValid,
   signSessionToken,
@@ -392,6 +396,43 @@ describe('multi-user auth, PIN hashing & session tokens', () => {
     );
     const v2Payload = await verifySessionToken(v2Token, secret, nowSec);
     expect(isTokenVersionValid(v2Payload?.tv, 2)).toBe(true);
+  });
+
+  it('builds per-user global, per-user-IP, and invite throttle buckets and enforces 15-min windows', () => {
+    const loginBuckets = getLoginThrottleBuckets('  Maya  ', '203.0.113.10');
+    expect(loginBuckets).toEqual({
+      userIpBucket: 'login:maya:203.0.113.10',
+      globalUserBucket: 'login_user:maya',
+      ipBucket: 'login_ip:203.0.113.10',
+    });
+
+    // Different IP still shares globalUserBucket for the same username
+    const otherIpBuckets = getLoginThrottleBuckets('MAYA', '198.51.100.7');
+    expect(otherIpBuckets.globalUserBucket).toBe(loginBuckets.globalUserBucket);
+    expect(otherIpBuckets.userIpBucket).not.toBe(loginBuckets.userIpBucket);
+
+    const inviteBuckets = getInviteThrottleBuckets('203.0.113.10');
+    expect(inviteBuckets).toEqual({
+      ipBucket: 'register_invite:203.0.113.10',
+      globalBucket: 'register_invite_global',
+    });
+
+    const now = 1_700_000_000_000;
+    expect(isAuthAttemptThrottled(null, AUTH_THROTTLE.loginPerUserIpMax, now)).toBe(false);
+    expect(
+      isAuthAttemptThrottled({ failures: 4, window_start: now - 1000 }, AUTH_THROTTLE.loginPerUserIpMax, now)
+    ).toBe(false);
+    expect(
+      isAuthAttemptThrottled({ failures: 5, window_start: now - 1000 }, AUTH_THROTTLE.loginPerUserIpMax, now)
+    ).toBe(true);
+    // Expired 15-minute window clears the lockout
+    expect(
+      isAuthAttemptThrottled(
+        { failures: 50, window_start: now - AUTH_THROTTLE.windowMs },
+        AUTH_THROTTLE.loginPerUserGlobalMax,
+        now
+      )
+    ).toBe(false);
   });
 });
 

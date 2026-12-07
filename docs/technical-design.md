@@ -155,8 +155,8 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 | :--- | :--- | :--- |
 | `GET /api/health` | Public | Health + capability flags (`aiConfigured`, `audioCacheEnabled`, `adminConfigured`, `inviteRequired`). |
 | `GET /api/auth/config` | Public | Returns `{ inviteRequired, maxNewUsersPerDay, remainingSignupsToday }`. |
-| `POST /api/auth/register` | Public | Creates a student account (enforces invite code if set, 3 signups/UTC day cap, username & 5-digit PIN rules). |
-| `POST /api/auth/login` | Public | Authenticates Admin or Student; enforces 15-min lockout (5 failures per user+IP, 15 per IP). |
+| `POST /api/auth/register` | Public | Creates a student account (enforces invite code if set with 15-min throttling of 10 failures/IP and 30 global, 3 signups/UTC day cap, username & 5-digit PIN rules). |
+| `POST /api/auth/login` | Public | Authenticates Admin or Student; enforces atomic 15-min lockout (5 failures per user+IP, 15 per username globally, 15 per IP). |
 | `GET /api/auth/me` | Auth | Verifies current Bearer token and returns active user metadata. |
 
 ### Student Notebook & Statistics (`worker/src/routes/words.ts`)

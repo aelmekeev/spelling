@@ -10,7 +10,6 @@ The sections below highlight the remaining security, scalability, operational, a
 
 | Priority | Category | Concern | Location(s) |
 | :---: | :--- | :--- | :--- |
-| **High** | Security | Login brute-force bucket is keyed by `(username, IP)` only — lacks a global per-username lockout against rotating IPs; `/api/auth/register` does not throttle failed `FAMILY_INVITE_CODE` guesses | `worker/src/routes/auth.ts` |
 | **Medium** | Cost / Safety | Elevated bulk-import Gemini caps (`300`/10m, `800`/day, `$5`/mo) are currently active in `ai-limits.json` and `worker/wrangler.toml`; browser-only mode (`directGemini.ts`) does not enforce `ai-limits.json` | `ai-limits.json`, `worker/wrangler.toml`, `src/lib/storage/directGemini.ts` |
 | **Medium** | Security | `localStorage` holds 90-day Bearer tokens with no `<meta http-equiv="Content-Security-Policy">` on GitHub Pages | `index.html`, `src/lib/storage/session.ts` |
 | **Medium** | Correctness / Scale | Stats truncate at 500 recent `practice_events`; tag endpoints scan up to 2,000 `common_words` rows & parse `tags_json` in JS | `worker/src/routes/words.ts`, `worker/src/routes/admin.ts`, `worker/src/routes/commonWords.ts` |
@@ -22,28 +21,15 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ## 1. Security Concerns
 
-### 1.1 5-Digit PIN & Invite Code Brute-Force Surface (High)
-- **Current behaviour**:
-  - A 5-digit PIN has 100,000 possible values.
-  - Login throttling in `worker/src/routes/auth.ts` checks `login:${username}:${ip}` (5 failures / 15 min) and `login_ip:${ip}` (15 failures / 15 min).
-  - Signup (`POST /api/auth/register`) checks `FAMILY_INVITE_CODE` with constant-time compare, **without IP rate limiting** on failed guesses.
-- **Risk**:
-  - A distributed attacker rotating IPs can try 5 guesses per IP indefinitely against a known username because there is no IP-independent `login_user:${username}` lockout.
-  - An attacker can rapidly brute-force a short `FAMILY_INVITE_CODE` from a single IP.
-- **Fix**:
-  - Add a global per-username bucket (`login_user:${lower}`, e.g. 15 failures / 15 min regardless of IP).
-  - Throttle failed `FAMILY_INVITE_CODE` attempts per IP (e.g. 10 failures / 15 min).
-  - Keep `FAMILY_INVITE_CODE` long and random (12+ characters).
-
-### 1.2 Bearer Tokens in `localStorage` Without CSP on GitHub Pages (Medium)
+### 1.1 Bearer Tokens in `localStorage` Without CSP on GitHub Pages (Medium)
 - **Current behaviour**: Session tokens (and in browser-only mode, `geminiApiKey`) are stored in `localStorage`, and `index.html` has no `<meta http-equiv="Content-Security-Policy">` tag (GitHub Pages does not support custom HTTP response headers).
 - **Risk**: While React escapes rendered values and `sanitizePlainText` strips `<`/`>`, any future XSS vulnerability or compromised dependency could read `localStorage`.
 - **Fix**:
   - Add a strict `<meta http-equiv="Content-Security-Policy">` to `index.html` (restricting `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, and explicit `connect-src` allowlist).
   - Longer-term (if hosting the frontend on Cloudflare Pages under the same site/domain as the Worker), migrate sessions to `HttpOnly; Secure; SameSite=Strict` cookies.
 
-### 1.3 Non-Atomic Rate Limit & Auth Failure Counters in D1 (Low–Medium)
-- **Current behaviour**: `checkAiRateLimit` (`worker/src/limits.ts`) and `recordAuthFailure` (`worker/src/routes/auth.ts`) perform `SELECT` followed by `INSERT`/`UPDATE` in two queries.
+### 1.2 Non-Atomic AI Rate Limit Counter in D1 (Low)
+- **Current behaviour**: `checkAiRateLimit` (`worker/src/limits.ts`) performs `SELECT` followed by `INSERT`/`UPDATE` in two queries.
 - **Risk**: Concurrent bursts from the same IP can slightly race the limit, and each check consumes 2 D1 queries instead of 1.
 - **Fix**: Replace with a single atomic `INSERT ... ON CONFLICT(bucket_key) DO UPDATE ... RETURNING count` SQL statement.
 
@@ -108,8 +94,7 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ### Quick Wins
 1. **Dial back `ai-limits.json` & `worker/wrangler.toml`** after bulk word imports and redeploy Worker.
-2. **Add per-username login lockout + invite-code IP throttling** in `worker/src/routes/auth.ts`.
-3. **Add `<meta http-equiv="Content-Security-Policy">`** to `index.html`.
+2. **Add `<meta http-equiv="Content-Security-Policy">`** to `index.html`.
 
 ### Medium-Term Improvements
 1. **Fix `GET /api/stats` 500-event cap** via SQL `GROUP BY mode, outcome` aggregation.

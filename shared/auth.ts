@@ -174,6 +174,48 @@ export async function signSessionToken(
   return `wb1.${payloadB64}.${sigB64}`;
 }
 
+export const AUTH_THROTTLE = {
+  windowMs: 15 * 60 * 1000,
+  loginPerUserIpMax: 5,
+  loginPerUserGlobalMax: 15,
+  loginPerIpMax: 15,
+  registerInvitePerIpMax: 10,
+  registerInviteGlobalMax: 30,
+} as const;
+
+export interface AuthAttemptRow {
+  failures: number;
+  window_start: number;
+}
+
+export function isAuthAttemptThrottled(
+  row: AuthAttemptRow | null | undefined,
+  maxFailures: number,
+  nowMs = Date.now(),
+  windowMs = AUTH_THROTTLE.windowMs
+): boolean {
+  if (!row || nowMs - row.window_start >= windowMs) return false;
+  return row.failures >= maxFailures;
+}
+
+export function getLoginThrottleBuckets(username: string, ip: string) {
+  const safeUser = username.trim().toLowerCase().slice(0, 64);
+  const safeIp = ip.trim().slice(0, 64) || 'unknown';
+  return {
+    userIpBucket: `login:${safeUser}:${safeIp}`,
+    globalUserBucket: `login_user:${safeUser}`,
+    ipBucket: `login_ip:${safeIp}`,
+  };
+}
+
+export function getInviteThrottleBuckets(ip: string) {
+  const safeIp = ip.trim().slice(0, 64) || 'unknown';
+  return {
+    ipBucket: `register_invite:${safeIp}`,
+    globalBucket: 'register_invite_global',
+  };
+}
+
 export function isTokenVersionValid(
   tokenTv: number | undefined,
   currentDbVersion: number | null | undefined

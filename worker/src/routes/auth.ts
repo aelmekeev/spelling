@@ -1,5 +1,9 @@
 import {
+  AUTH_THROTTLE,
+  getInviteThrottleBuckets,
+  getLoginThrottleBuckets,
   hashPin,
+  isAuthAttemptThrottled,
   isReservedUsername,
   signSessionToken,
   timingSafeEqualStrings,
@@ -11,36 +15,47 @@ import { countSignupsTodayUtc } from '../dbHelpers.ts';
 import { generateId, jsonResponse, readBoundedJson } from '../http.ts';
 import type { AuthedRequestContext, RequestContext } from '../types.ts';
 
-const AUTH_WINDOW_MS = 15 * 60 * 1000;
+async function isAnyAuthBucketThrottled(
+  db: D1Database,
+  checks: Array<{ key: string; max: number }>
+): Promise<boolean> {
+  if (checks.length === 0) return false;
+  const placeholders = checks.map(() => '?').join(', ');
+  const res = await db
+    .prepare(
+      `SELECT bucket_key, failures, window_start FROM auth_attempts WHERE bucket_key IN (${placeholders})`
+    )
+    .bind(...checks.map((c) => c.key))
+    .all<{ bucket_key: string; failures: number; window_start: number }>();
 
-async function isAuthThrottled(db: D1Database, key: string, maxFailures: number): Promise<boolean> {
-  const row = await db
-    .prepare('SELECT failures, window_start FROM auth_attempts WHERE bucket_key = ?')
-    .bind(key)
-    .first<{ failures: number; window_start: number }>();
-  if (!row || Date.now() - row.window_start >= AUTH_WINDOW_MS) return false;
-  return row.failures >= maxFailures;
+  const byKey = new Map((res.results ?? []).map((r) => [r.bucket_key, r]));
+  const nowMs = Date.now();
+  return checks.some((c) => isAuthAttemptThrottled(byKey.get(c.key), c.max, nowMs));
 }
 
-async function recordAuthFailure(db: D1Database, key: string): Promise<void> {
+async function recordAuthFailures(db: D1Database, keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
   const now = Date.now();
-  const row = await db
-    .prepare('SELECT failures, window_start FROM auth_attempts WHERE bucket_key = ?')
-    .bind(key)
-    .first<{ failures: number; window_start: number }>();
-  if (!row || now - row.window_start >= AUTH_WINDOW_MS) {
-    await db
-      .prepare(
-        'INSERT INTO auth_attempts (bucket_key, failures, window_start) VALUES (?, 1, ?) ON CONFLICT(bucket_key) DO UPDATE SET failures = 1, window_start = excluded.window_start'
-      )
-      .bind(key, now)
-      .run();
-  } else {
-    await db
-      .prepare('UPDATE auth_attempts SET failures = failures + 1 WHERE bucket_key = ?')
-      .bind(key)
-      .run();
-  }
+  const windowMs = AUTH_THROTTLE.windowMs;
+  const sql = `
+    INSERT INTO auth_attempts (bucket_key, failures, window_start)
+    VALUES (?, 1, ?)
+    ON CONFLICT(bucket_key) DO UPDATE SET
+      failures = CASE WHEN ? - window_start >= ? THEN 1 ELSE failures + 1 END,
+      window_start = CASE WHEN ? - window_start >= ? THEN ? ELSE window_start END
+  `;
+  await db.batch(
+    keys.map((key) => db.prepare(sql).bind(key, now, now, windowMs, now, windowMs, now))
+  );
+}
+
+async function clearAuthBuckets(db: D1Database, keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  const placeholders = keys.map(() => '?').join(', ');
+  await db
+    .prepare(`DELETE FROM auth_attempts WHERE bucket_key IN (${placeholders})`)
+    .bind(...keys)
+    .run();
 }
 
 export async function handlePublicRoutes(ctx: RequestContext): Promise<Response | null> {
@@ -92,10 +107,27 @@ export async function handlePublicRoutes(ctx: RequestContext): Promise<Response 
     const body = parsed.data as Record<string, unknown>;
 
     if (inviteCode) {
+      const ip = (request.headers.get('CF-Connecting-IP') ?? 'unknown').slice(0, 64);
+      const { ipBucket, globalBucket } = getInviteThrottleBuckets(ip);
+      const throttled = await isAnyAuthBucketThrottled(env.DB, [
+        { key: ipBucket, max: AUTH_THROTTLE.registerInvitePerIpMax },
+        { key: globalBucket, max: AUTH_THROTTLE.registerInviteGlobalMax },
+      ]);
+      if (throttled) {
+        return jsonResponse(
+          { error: 'Too many invalid invite code attempts. Please wait 15 minutes and try again.' },
+          429,
+          origin,
+          allowedOrigins
+        );
+      }
+
       const provided = typeof body.inviteCode === 'string' ? body.inviteCode.trim() : '';
       if (!provided || !(await timingSafeEqualStrings(provided, inviteCode))) {
+        await recordAuthFailures(env.DB, [ipBucket, globalBucket]);
         return jsonResponse({ error: 'Invalid family invite code.' }, 403, origin, allowedOrigins);
       }
+      await clearAuthBuckets(env.DB, [ipBucket]);
     }
 
     const userCheck = validateUsername(body.username);
@@ -166,13 +198,14 @@ export async function handlePublicRoutes(ctx: RequestContext): Promise<Response 
 
     const ip = (request.headers.get('CF-Connecting-IP') ?? 'unknown').slice(0, 64);
     const lower = rawUser.toLowerCase();
-    const userBucket = `login:${lower}:${ip}`;
-    const ipBucket = `login_ip:${ip}`;
+    const { userIpBucket, globalUserBucket, ipBucket } = getLoginThrottleBuckets(lower, ip);
 
-    if (
-      (await isAuthThrottled(env.DB, userBucket, 5)) ||
-      (await isAuthThrottled(env.DB, ipBucket, 15))
-    ) {
+    const throttled = await isAnyAuthBucketThrottled(env.DB, [
+      { key: userIpBucket, max: AUTH_THROTTLE.loginPerUserIpMax },
+      { key: globalUserBucket, max: AUTH_THROTTLE.loginPerUserGlobalMax },
+      { key: ipBucket, max: AUTH_THROTTLE.loginPerIpMax },
+    ]);
+    if (throttled) {
       return jsonResponse(
         { error: 'Too many failed login attempts. Please wait 15 minutes and try again.' },
         429,
@@ -186,7 +219,7 @@ export async function handlePublicRoutes(ctx: RequestContext): Promise<Response 
       (await timingSafeEqualStrings(lower, adminUsername.toLowerCase())) &&
       (await timingSafeEqualStrings(rawPin, adminPin))
     ) {
-      await env.DB.prepare('DELETE FROM auth_attempts WHERE bucket_key = ?').bind(userBucket).run();
+      await clearAuthBuckets(env.DB, [userIpBucket, globalUserBucket]);
       const exp = Math.floor(Date.now() / 1000) + 12 * 3600;
       const token = await signSessionToken(
         { sub: 'admin', username: adminUsername, role: 'admin', readOnly: false, exp },
@@ -213,14 +246,11 @@ export async function handlePublicRoutes(ctx: RequestContext): Promise<Response 
       }>();
 
     if (!userRow || !(await verifyPin(rawPin, userRow.pin_salt, userRow.pin_hash))) {
-      await Promise.all([
-        recordAuthFailure(env.DB, userBucket),
-        recordAuthFailure(env.DB, ipBucket),
-      ]);
+      await recordAuthFailures(env.DB, [userIpBucket, globalUserBucket, ipBucket]);
       return jsonResponse({ error: 'Invalid username or PIN.' }, 401, origin, allowedOrigins);
     }
 
-    await env.DB.prepare('DELETE FROM auth_attempts WHERE bucket_key = ?').bind(userBucket).run();
+    await clearAuthBuckets(env.DB, [userIpBucket, globalUserBucket]);
     const now = new Date().toISOString();
     await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?')
       .bind(now, userRow.id)
