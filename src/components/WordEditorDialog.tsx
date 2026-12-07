@@ -290,6 +290,13 @@ export function WordEditorDialog({
         </div>
       ) : null}
 
+      {editingWord?.flagged && !commonMode ? (
+        <div className="inline-banner inline-banner-warn" role="status">
+          This word was flagged for review. Saving your changes will clear the flag and include it
+          in practice again.
+        </div>
+      ) : null}
+
       {matchedCommon && !commonMode ? (
         <div className="inline-banner inline-banner-info" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div>

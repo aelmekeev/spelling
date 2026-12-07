@@ -132,6 +132,7 @@ export function buildPracticeSession(options: {
   const { words, mode, count, tagFilter, trickyOnly = false, nowMs = Date.now() } = options;
 
   let eligible = words.filter((w) => {
+    if (w.flagged) return false;
     if (tagFilter && tagFilter !== '__all__') {
       if (!w.tags.some((t) => t.toLowerCase() === tagFilter.toLowerCase())) {
         return false;
@@ -199,6 +200,7 @@ export function computeLibraryStats(words: WordEntry[], nowMs = Date.now()) {
   for (const w of words) {
     if (w.progress.spelling.box >= 3) spellingMastered += 1;
     if (w.progress.meaning.box >= 3) meaningMastered += 1;
+    if (w.flagged) continue;
     if (isTrackDue(w.progress.spelling, nowMs)) dueSpelling += 1;
     if (w.definition.trim() && isTrackDue(w.progress.meaning, nowMs)) dueMeaning += 1;
     const isTricky =

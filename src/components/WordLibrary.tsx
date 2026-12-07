@@ -30,6 +30,7 @@ interface WordLibraryProps {
   onQuickSaveWord: (input: Parameters<typeof validateWordPayload>[0]) => Promise<void>;
   onEditWord: (word: WordEntry) => void;
   onDeleteWord: (id: string) => Promise<void>;
+  onUnflagWord: (word: WordEntry) => Promise<void>;
   onLoadStarterWords: () => Promise<void>;
 }
 
@@ -42,6 +43,7 @@ export function WordLibrary({
   onQuickSaveWord,
   onEditWord,
   onDeleteWord,
+  onUnflagWord,
   onLoadStarterWords,
 }: WordLibraryProps) {
   const [quickWord, setQuickWord] = useState('');
@@ -50,6 +52,7 @@ export function WordLibrary({
   const [search, setSearch] = useState('');
   const [tagFilter, setTagFilter] = useState('__all__');
   const [progressFilter, setProgressFilter] = useState<ProgressFilter>('__all__');
+  const [flaggedOnly, setFlaggedOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [deleteTarget, setDeleteTarget] = useState<WordEntry | null>(null);
   const [addByTagOpen, setAddByTagOpen] = useState(false);
@@ -57,6 +60,7 @@ export function WordLibrary({
   const listTopRef = useRef<HTMLDivElement | null>(null);
 
   const aiReady = isAiAvailable(settings);
+  const flaggedCount = useMemo(() => words.filter((w) => w.flagged).length, [words]);
 
   const allTags = useMemo(() => {
     const set = new Set<string>();
@@ -69,6 +73,9 @@ export function WordLibrary({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return words.filter((w) => {
+      if (flaggedOnly && !w.flagged) {
+        return false;
+      }
       if (tagFilter !== '__all__' && !w.tags.some((t) => t === tagFilter)) {
         return false;
       }
@@ -87,11 +94,11 @@ export function WordLibrary({
         w.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [words, search, tagFilter, progressFilter]);
+  }, [words, search, tagFilter, progressFilter, flaggedOnly]);
 
   useEffect(() => {
     setPage(1);
-  }, [search, tagFilter, progressFilter]);
+  }, [search, tagFilter, progressFilter, flaggedOnly]);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, totalPages);
@@ -313,6 +320,16 @@ export function WordLibrary({
               ))}
             </optgroup>
           </select>
+          {flaggedCount > 0 || flaggedOnly ? (
+            <button
+              type="button"
+              className={`btn btn-sm ${flaggedOnly ? 'btn-primary' : 'btn-warn-soft'}`}
+              aria-pressed={flaggedOnly}
+              onClick={() => setFlaggedOnly((v) => !v)}
+            >
+              Flagged ({flaggedCount})
+            </button>
+          ) : null}
         </div>
         <span className="field-hint">
           {filtered.length === 0
@@ -335,10 +352,22 @@ export function WordLibrary({
       ) : filtered.length === 0 ? (
         <div className="card">
           <p style={{ margin: 0, color: 'var(--ink-muted)' }}>
-            {search.trim()
-              ? `No words match “${search.trim()}” with the current filters.`
-              : 'No words match the current filters.'}
+            {flaggedOnly && flaggedCount === 0
+              ? 'No flagged words — everything looks clean!'
+              : search.trim()
+                ? `No words match “${search.trim()}” with the current filters.`
+                : 'No words match the current filters.'}
           </p>
+          {flaggedOnly ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              style={{ marginTop: 10 }}
+              onClick={() => setFlaggedOnly(false)}
+            >
+              Show all words
+            </button>
+          ) : null}
         </div>
       ) : (
         <>
@@ -347,7 +376,7 @@ export function WordLibrary({
               const spLabel = getTrackMasteryLabel(w.progress.spelling);
               const mnLabel = getTrackMasteryLabel(w.progress.meaning);
               return (
-                <li key={w.id} className="word-row">
+                <li key={w.id} className={`word-row ${w.flagged ? 'word-row-flagged' : ''}`}>
                   <div className="word-row-main">
                     <div className="word-row-title">
                       <span className="word-row-word">{w.word}</span>
@@ -360,6 +389,7 @@ export function WordLibrary({
                       {w.definition || 'No definition yet — click Edit to add or auto-fill.'}
                     </p>
                     <div className="word-row-badges">
+                      {w.flagged ? <span className="badge badge-flagged">Flagged</span> : null}
                       <span className={`badge ${badgeClassFor(spLabel)}`}>Spelling: {spLabel}</span>
                       <span className={`badge ${badgeClassFor(mnLabel)}`}>Meaning: {mnLabel}</span>
                       {w.distractors.length < 3 ? (
@@ -389,6 +419,16 @@ export function WordLibrary({
                     >
                       Edit
                     </button>
+                    {w.flagged ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void onUnflagWord(w)}
+                        aria-label={`Clear flag on ${w.word}`}
+                      >
+                        Unflag
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       className="btn btn-sm btn-danger"

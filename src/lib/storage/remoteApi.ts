@@ -284,6 +284,33 @@ export async function remoteDeleteWord(
   return (await res.json()) as { previewOnly?: boolean };
 }
 
+export async function remoteFlagUserWord(
+  config: RemoteClientConfig,
+  id: string,
+  options?: { mode?: 'spelling' | 'meaning' | 'explain'; reason?: string }
+): Promise<{ word: WordEntry; commonFlagged?: boolean; previewOnly?: boolean }> {
+  const res = await remoteFetch(config, `/api/words/${encodeURIComponent(id)}/flag`, {
+    method: 'POST',
+    body: JSON.stringify(options ?? {}),
+  });
+  return (await res.json()) as {
+    word: WordEntry;
+    commonFlagged?: boolean;
+    previewOnly?: boolean;
+  };
+}
+
+export async function remoteUnflagUserWord(
+  config: RemoteClientConfig,
+  id: string
+): Promise<{ word: WordEntry; previewOnly?: boolean }> {
+  const res = await remoteFetch(config, `/api/words/${encodeURIComponent(id)}/unflag`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+  return (await res.json()) as { word: WordEntry; previewOnly?: boolean };
+}
+
 export async function remoteGetStats(config: RemoteClientConfig): Promise<UserStats> {
   const res = await remoteFetch(config, '/api/stats', { method: 'GET' });
   const data = (await res.json()) as { stats: UserStats };

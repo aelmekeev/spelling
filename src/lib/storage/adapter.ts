@@ -24,11 +24,13 @@ import {
   remoteEnrichWord,
   remoteExplainWord,
   remoteFlagCommonWord,
+  remoteFlagUserWord,
   remoteGetStats,
   remoteListWords,
   remoteLookupCommonWord,
   remoteSaveWord,
   remoteTts,
+  remoteUnflagUserWord,
   remoteUpdateProgress,
 } from './remoteApi.ts';
 
@@ -188,11 +190,52 @@ export async function saveWord(
     spellingTip: checked.value.spellingTip,
     tags: checked.value.tags,
     progress: existing?.progress ?? defaultWordProgress(now),
+    flagged: false,
+    flaggedAt: undefined,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
   };
   await idbPutWord(entry);
   return entry;
+}
+
+export async function flagUserWord(
+  settings: AppSettings,
+  word: WordEntry,
+  mode?: 'spelling' | 'meaning' | 'explain'
+): Promise<WordEntry> {
+  if (settings.backendMode === 'remote-server') {
+    const res = await remoteFlagUserWord({ serverUrl: settings.serverUrl }, word.id, { mode });
+    return res.word;
+  }
+  const now = new Date().toISOString();
+  const updated: WordEntry = {
+    ...word,
+    flagged: true,
+    flaggedAt: now,
+    updatedAt: now,
+  };
+  await idbPutWord(updated);
+  return updated;
+}
+
+export async function unflagUserWord(
+  settings: AppSettings,
+  word: WordEntry
+): Promise<WordEntry> {
+  if (settings.backendMode === 'remote-server') {
+    const res = await remoteUnflagUserWord({ serverUrl: settings.serverUrl }, word.id);
+    return res.word;
+  }
+  const now = new Date().toISOString();
+  const updated: WordEntry = {
+    ...word,
+    flagged: false,
+    flaggedAt: undefined,
+    updatedAt: now,
+  };
+  await idbPutWord(updated);
+  return updated;
 }
 
 export async function saveWordProgress(

@@ -18,12 +18,14 @@ import { createStarterWords } from './lib/starterWords.ts';
 import {
   deleteWord,
   fetchUserStats,
+  flagUserWord,
   importWordsBatch,
   listWords,
   loadSettings,
   saveSettings,
   saveWord,
   saveWordProgress,
+  unflagUserWord,
 } from './lib/storage/adapter.ts';
 import { remoteGetMe } from './lib/storage/remoteApi.ts';
 import {
@@ -273,6 +275,16 @@ export function App() {
     setLiveStatus(authUser?.readOnly ? 'Preview only: deletion not saved.' : 'Word deleted.');
   };
 
+  const handleUnflagWord = async (word: WordEntry) => {
+    const updated = await unflagUserWord(settings, word);
+    setWords((prev) => prev.map((w) => (w.id === word.id ? { ...w, ...updated, flagged: false } : w)));
+    setLiveStatus(
+      authUser?.readOnly
+        ? `Preview only: "${word.word}" unflag not saved.`
+        : `Cleared flag on ${word.word}.`
+    );
+  };
+
   const handleLoadStarterWords = async () => {
     const starters = createStarterWords();
     const existingLower = new Set(words.map((w) => w.word.toLowerCase()));
@@ -359,6 +371,48 @@ export function App() {
     }
   };
 
+  const handleFlagCurrentCard = () => {
+    const current = sessionCards[sessionIndex];
+    if (!current || sessionDone) return;
+
+    stopSpeaking();
+    const flaggedWord = current.word;
+    const nowIso = new Date().toISOString();
+
+    // Mark flagged immediately in UI and notify backend (also flags common_words for Admin)
+    setWords((prev) =>
+      prev.map((w) =>
+        w.id === flaggedWord.id ? { ...w, flagged: true, flaggedAt: nowIso } : w
+      )
+    );
+    void flagUserWord(settings, flaggedWord, current.mode)
+      .then((saved) => {
+        if (!saved) return;
+        setWords((prev) => prev.map((w) => (w.id === saved.id ? saved : w)));
+      })
+      .catch(() => {
+        // Non-blocking during practice
+      });
+
+    setLiveStatus(
+      authUser?.readOnly
+        ? `Preview only: flagged "${flaggedWord.word}" (not saved) and skipped.`
+        : `Flagged "${flaggedWord.word}" for review and skipped.`
+    );
+
+    // Drop the flagged card without recording progress or adding to sessionResults
+    const remaining = sessionCards.filter((_, idx) => idx !== sessionIndex);
+    if (remaining.length === 0) {
+      exitSession();
+      return;
+    }
+    setSessionCards(remaining);
+    if (sessionIndex >= remaining.length) {
+      setSessionDone(true);
+    }
+  };
+
+  const flaggedWordCount = words.reduce((acc, w) => acc + (w.flagged ? 1 : 0), 0);
   const currentCard = sessionCards[sessionIndex] ?? null;
   const progressPct =
     sessionCards.length > 0
@@ -373,6 +427,7 @@ export function App() {
         inSession={inSession}
         hideNav={needsLogin || authChecking}
         wordCount={words.length}
+        flaggedWordCount={flaggedWordCount}
         authUser={authUser}
         onSelectTab={(tab) => {
           if (inSession) exitSession();
@@ -448,6 +503,30 @@ export function App() {
                   ? `${sessionCards.length} / ${sessionCards.length}`
                   : `${sessionIndex + 1} / ${sessionCards.length}`}
               </span>
+              {!sessionDone && currentCard ? (
+                <button
+                  type="button"
+                  className="icon-btn flag-icon-btn"
+                  onClick={handleFlagCurrentCard}
+                  aria-label="Flag word as needing a fix and skip"
+                  title="Flag word & skip"
+                >
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+                    <line x1="4" y1="22" x2="4" y2="15" />
+                  </svg>
+                </button>
+              ) : null}
             </div>
 
             {sessionDone ? (
@@ -525,6 +604,7 @@ export function App() {
               setEditorOpen(true);
             }}
             onDeleteWord={handleDeleteWord}
+            onUnflagWord={handleUnflagWord}
             onLoadStarterWords={handleLoadStarterWords}
           />
         ) : activeTab === 'stats' ? (

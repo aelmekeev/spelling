@@ -28,7 +28,7 @@
   - Signed sessions persist on the device via `localStorage` (90 days for students, 12 hours for Admin, 2 hours for Preview) until **Log out** (top-right exit icon) forgets the device.
 - **Header (`Header.tsx`)**:
   - Top row: **Wordbook 11+** brand button (plus `"Admin Console"` subtitle for Admin only) on the left; **Settings** (cog icon) and **Log out** (exit icon) on the right.
-  - Navigation tabs: `Practice`, `Words`, `Stats` for students (rendered as a segmented pill bar on mobile); `Users`, `Common Words` for Admin.
+  - Navigation tabs: `Practice`, `Words`, `Stats` for students (rendered as a segmented pill bar on mobile); `Users`, `Common Words` for Admin. Whenever the student has one or more flagged words, a warning `(!)` icon appears next to `Words` to signal attention is needed.
 
 ---
 
@@ -85,7 +85,14 @@
 - Audio is evaluated in memory and **discarded immediately** (never stored).
 - Student can **Try again** or click **Next word**.
 
-### 4.4 Session Summary (`SessionSummary.tsx`)
+### 4.4 Flagging a Word During Practice (All Modes)
+- Every practice mode (`Spelling`, `Meaning`, `Mixed`, `Explain`) displays a **Flag** icon button in the session top bar.
+- Tapping it immediately:
+  1. Flags the word on the student's notebook **and** flags the matching entry in the shared Common Word Database so Admin is alerted too.
+  2. Skips to the next question without recording any result, progress change, or practice event for that word in the session.
+  3. Excludes the flagged word from future practice sessions until edited & saved or unflagged on the **Words** tab.
+
+### 4.5 Session Summary (`SessionSummary.tsx`)
 - Summarises cards completed, confident count, and words to revisit, with quick actions for **Practice again**, **Practice tricky words**, or **Back to home**.
 
 ---
@@ -123,9 +130,9 @@ Each word tracks **Spelling** and **Meaning** independently across 5 Leitner box
   - Confirming adds missing words and **merges the tag onto already-owned words** without altering their spaced-repetition progress or stats.
 - **Search, filters & pagination**:
   - Search matches across word, all definitions, and tags over the **entire** notebook.
-  - Filter by **Tag** and by **Progress** (`Spelling: New/Learning/Familiar/Mastered` or `Meaning: New/Learning/Familiar/Mastered`).
+  - Filter by **Tag**, by **Progress** (`Spelling: New/Learning/Familiar/Mastered` or `Meaning: New/Learning/Familiar/Mastered`), and by **Flagged (`N`)** whenever flagged words exist.
   - Paginated at **100 words per page** (`Previous` / `Next`) to keep mobile browsers fast.
-- **Word cards**: Display word, part of speech, syllables, primary definition, Spelling & Meaning mastery badges, tags, and **Say / Edit / Delete** actions.
+- **Word cards**: Display word, part of speech, syllables, primary definition, **Flagged** badge (when flagged), Spelling & Meaning mastery badges, tags, and **Say / Edit / Unflag / Delete** actions. Editing and saving a flagged word automatically clears its flag.
 
 ---
 

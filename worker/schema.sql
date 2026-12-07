@@ -52,6 +52,8 @@ CREATE TABLE IF NOT EXISTS user_words (
   spelling_tip TEXT NOT NULL DEFAULT '',
   tags_json TEXT NOT NULL DEFAULT '[]',
   progress_json TEXT NOT NULL,
+  flagged INTEGER NOT NULL DEFAULT 0,
+  flagged_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

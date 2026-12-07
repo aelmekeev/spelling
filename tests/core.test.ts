@@ -36,7 +36,11 @@ import { pcm16ToWav } from '../shared/wav.ts';
 import { parseBulkWordsInput, runWithRetries } from '../src/lib/bulkImport.ts';
 import { diffSpelling, isSpellingExactMatch, maskWordInSentence } from '../src/lib/diff.ts';
 import { buildMeaningChoices } from '../src/lib/meaningOptions.ts';
-import { buildPracticeSession, updateWordProgressForMode } from '../src/lib/spacedRepetition.ts';
+import {
+  buildPracticeSession,
+  computeLibraryStats,
+  updateWordProgressForMode,
+} from '../src/lib/spacedRepetition.ts';
 import { createStarterWords } from '../src/lib/starterWords.ts';
 
 describe('validation & input security', () => {
@@ -213,6 +217,22 @@ describe('spaced repetition', () => {
     });
     expect(cards.length).toBe(3);
     expect(cards.every((c) => c.word.tags.includes('Tricky Spelling'))).toBe(true);
+  });
+
+  it('excludes flagged words from practice sessions and due counts', () => {
+    const words = createStarterWords();
+    words[0].flagged = true;
+    words[1].flagged = true;
+
+    const spellingCards = buildPracticeSession({ words, mode: 'spelling', count: 10 });
+    expect(spellingCards.length).toBe(words.length - 2);
+    expect(spellingCards.every((c) => !c.word.flagged)).toBe(true);
+
+    const meaningCards = buildPracticeSession({ words, mode: 'meaning', count: 10 });
+    expect(meaningCards.every((c) => !c.word.flagged)).toBe(true);
+
+    const stats = computeLibraryStats(words);
+    expect(stats.dueSpelling).toBe(words.length - 2);
   });
 });
 

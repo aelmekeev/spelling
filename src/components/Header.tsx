@@ -9,6 +9,7 @@ interface HeaderProps {
   inSession: boolean;
   hideNav?: boolean;
   wordCount: number;
+  flaggedWordCount?: number;
   authUser: AuthUser | null;
   onSelectTab: (tab: ActiveTab) => void;
   onSelectAdminTab: (tab: AdminTab) => void;
@@ -22,6 +23,7 @@ export function Header({
   adminTab,
   inSession,
   hideNav = false,
+  flaggedWordCount = 0,
   authUser,
   onSelectTab,
   onSelectAdminTab,
@@ -143,11 +145,39 @@ export function Header({
                 </button>
                 <button
                   type="button"
-                  className="nav-btn"
+                  className="nav-btn nav-btn-with-badge"
                   aria-current={activeTab === 'words' ? 'page' : undefined}
+                  aria-label={
+                    flaggedWordCount > 0
+                      ? `Words (${flaggedWordCount} flagged word${flaggedWordCount === 1 ? '' : 's'} need attention)`
+                      : 'Words'
+                  }
+                  title={
+                    flaggedWordCount > 0
+                      ? `${flaggedWordCount} flagged word${flaggedWordCount === 1 ? '' : 's'} need attention`
+                      : undefined
+                  }
                   onClick={() => onSelectTab('words')}
                 >
-                  Words
+                  <span>Words</span>
+                  {flaggedWordCount > 0 ? (
+                    <span className="nav-alert-icon" aria-hidden="true">
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.4"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="8" x2="12" y2="12" />
+                        <line x1="12" y1="16" x2="12.01" y2="16" />
+                      </svg>
+                    </span>
+                  ) : null}
                 </button>
                 <button
                   type="button"

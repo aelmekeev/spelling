@@ -44,6 +44,8 @@ export interface WordEntry {
   spellingTip: string;
   tags: string[];
   progress: WordProgressInput;
+  flagged?: boolean;
+  flaggedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

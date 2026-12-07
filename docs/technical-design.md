@@ -112,7 +112,7 @@ Defined in [`worker/schema.sql`](../worker/schema.sql):
 | :--- | :--- | :--- |
 | `users` | Registered student accounts (Admin is NOT stored here) | `id` (PK), `username`, `username_lower` (UNIQUE), `pin_salt`, `pin_hash`, `token_version`, `created_at`, `last_login_at`. Index on `created_at DESC`. |
 | `common_words` | Shared dictionary curated by Admin & contributed by students | `id` (PK), `word`, `word_lower`, `part_of_speech`, `syllables`, `definition`, `definitions_json`, `example_sentences_json`, `distractors_json`, `synonyms_json`, `antonyms_json`, `spelling_tip`, `tags_json`, `curated_by_admin`, `created_by`, `flagged`, `flag_reason`, `flagged_by`, `flagged_at`, timestamps. Index: `(word_lower, curated_by_admin DESC, flagged ASC, updated_at DESC)`. |
-| `user_words` | Per-user personal word cards & Leitner progress | `id` (PK), `user_id` (FK → `users` CASCADE), `common_word_id`, word fields + `definitions_json`, `tags_json`, `progress_json`, timestamps. Index: `(user_id, created_at DESC)`. |
+| `user_words` | Per-user personal word cards & Leitner progress | `id` (PK), `user_id` (FK → `users` CASCADE), `common_word_id`, word fields + `definitions_json`, `tags_json`, `progress_json`, `flagged`, `flagged_at`, timestamps. Index: `(user_id, created_at DESC)`. |
 | `practice_events` | Append-only history of completed practice cards | `id` (PK), `user_id` (FK → `users` CASCADE), `user_word_id`, `word`, `mode`, `outcome`, `created_at`. Index: `(user_id, created_at DESC)`. |
 | `auth_attempts` | Persistent login brute-force counters (15-min window) | `bucket_key` (PK), `failures`, `window_start`. |
 | `rate_limits` | Per-IP burst rate-limit buckets for AI endpoints | `bucket_key` (PK), `count`, `window_start`. |
@@ -165,9 +165,11 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 | :--- | :--- | :--- |
 | `GET /api/words` | User / Preview | Lists user's words (`ORDER BY created_at DESC LIMIT 2000`). |
 | `POST /api/words` | User (dry-run in Preview) | Adds a word to `user_words`; if not linked to an existing common word and none exists, inserts into `common_words`. |
-| `PUT /api/words/:id` | User (dry-run in Preview) | Updates a user's own word (`WHERE id = ? AND user_id = ?`). |
+| `PUT /api/words/:id` | User (dry-run in Preview) | Updates a user's own word (`WHERE id = ? AND user_id = ?`) and clears `flagged`. |
 | `DELETE /api/words/:id` | User (dry-run in Preview) | Deletes a user's own word. |
 | `PATCH /api/words/:id/progress` | User (dry-run in Preview) | Validates and updates `progress_json` and appends a `practice_events` row if `event` is provided. |
+| `POST /api/words/:id/flag` | User (dry-run in Preview) | Flags the student's word (`flagged = 1`) and also flags the linked `common_words` entry for Admin review. |
+| `POST /api/words/:id/unflag` | User (dry-run in Preview) | Clears `flagged = 0` on the student's word. |
 | `POST /api/words/bulk-from-tag` | User (dry-run in Preview) | Copies all `common_words` with a given tag into `user_words`, and appends the tag onto already-owned words without touching `progress_json`. |
 | `GET /api/stats` | User / Preview | Computes mastery breakdown, 7d/30d counts, per-mode outcomes, top 12 tricky words, and last 25 events via `shared/stats.ts`. |
 

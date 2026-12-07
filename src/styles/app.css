@@ -195,6 +195,52 @@ a:focus-visible {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
 }
 
+.nav-btn-with-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.nav-alert-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--warn);
+  flex-shrink: 0;
+}
+
+.flag-icon-btn {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.flag-icon-btn:hover {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+
+.btn-warn-soft {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+  color: var(--warn);
+}
+
+.btn-warn-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn-soft) 80%, var(--warn) 10%);
+}
+
+.badge-flagged {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 42%, transparent);
+  color: var(--warn);
+}
+
+.word-row-flagged {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+}
+
 .app-main {
   flex: 1;
   width: 100%;

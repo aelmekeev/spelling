@@ -134,6 +134,8 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         spellingTip: cw.spellingTip,
         tags: cw.tags.some((t) => t.toLowerCase() === tagLower) ? cw.tags : [...cw.tags, tag],
         progress,
+        flagged: false,
+        flaggedAt: undefined,
         createdAt: now,
         updatedAt: now,
       }));
@@ -210,6 +212,8 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         spellingTip: cw.spellingTip,
         tags: finalTags,
         progress,
+        flagged: false,
+        flaggedAt: undefined,
         createdAt: now,
         updatedAt: now,
       });
@@ -351,7 +355,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
     );
   }
 
-  const wordMatch = /^\/api\/words\/([^/]+)(\/progress)?$/.exec(pathname);
+  const wordMatch = /^\/api\/words\/([^/]+)(\/progress|\/flag|\/unflag)?$/.exec(pathname);
   if (wordMatch) {
     if (session.role === 'admin') {
       return jsonResponse({ error: 'Admin manages words via /api/common-words.' }, 403, origin, allowedOrigins);
@@ -359,7 +363,122 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
     const idCheck = validateId(decodeURIComponent(wordMatch[1]));
     if (!idCheck.ok) return jsonResponse({ error: idCheck.error }, 400, origin, allowedOrigins);
     const id = idCheck.value;
-    const isProgress = Boolean(wordMatch[2]);
+    const subAction = wordMatch[2] ?? '';
+    const isProgress = subAction === '/progress';
+
+    if (subAction === '/flag' && request.method === 'POST') {
+      const parsed = await readBoundedJson(request, 8 * 1024);
+      if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
+      const body = parsed.data as { reason?: unknown; mode?: unknown };
+      const modeRaw = typeof body?.mode === 'string' && VALID_MODES.has(body.mode) ? body.mode : '';
+      const defaultReason = modeRaw
+        ? `Flagged during ${modeRaw} practice`
+        : 'Flagged during practice';
+      const reason = sanitizePlainText(body?.reason ?? '', 160) || defaultReason;
+
+      const existingRow = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      if (!existingRow) return jsonResponse({ error: 'Word not found.' }, 404, origin, allowedOrigins);
+
+      const now = new Date().toISOString();
+      if (session.readOnly) {
+        return jsonResponse(
+          {
+            previewOnly: true,
+            saved: false,
+            word: { ...rowToUserWord(existingRow), flagged: true, flaggedAt: now },
+            commonFlagged: false,
+          },
+          200,
+          origin,
+          allowedOrigins
+        );
+      }
+
+      await env.DB.prepare(
+        'UPDATE user_words SET flagged = 1, flagged_at = ?, updated_at = ? WHERE id = ? AND user_id = ?'
+      )
+        .bind(now, now, id, session.sub)
+        .run();
+
+      // Also flag the corresponding common_words entry so Admin is notified
+      let commonFlagged = false;
+      let targetCommonId = existingRow.common_word_id;
+      if (!targetCommonId) {
+        const matchCommon = await env.DB.prepare(
+          'SELECT id FROM common_words WHERE word_lower = ? ORDER BY curated_by_admin DESC, updated_at DESC LIMIT 1'
+        )
+          .bind(existingRow.word.trim().toLowerCase())
+          .first<{ id: string }>();
+        targetCommonId = matchCommon?.id ?? null;
+      }
+      if (targetCommonId) {
+        const cRes = await env.DB.prepare(
+          `UPDATE common_words
+           SET flagged = 1, flag_reason = ?, flagged_by = ?, flagged_at = ?, updated_at = ?
+           WHERE id = ?`
+        )
+          .bind(reason, session.username, now, now, targetCommonId)
+          .run();
+        commonFlagged = (cRes.meta?.changes ?? 0) > 0;
+      }
+
+      const updated = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      return jsonResponse(
+        { word: updated ? rowToUserWord(updated) : null, commonFlagged },
+        200,
+        origin,
+        allowedOrigins
+      );
+    }
+
+    if (subAction === '/unflag' && request.method === 'POST') {
+      const existingRow = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      if (!existingRow) return jsonResponse({ error: 'Word not found.' }, 404, origin, allowedOrigins);
+
+      if (session.readOnly) {
+        return jsonResponse(
+          {
+            previewOnly: true,
+            saved: false,
+            word: { ...rowToUserWord(existingRow), flagged: false, flaggedAt: undefined },
+          },
+          200,
+          origin,
+          allowedOrigins
+        );
+      }
+
+      const now = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE user_words SET flagged = 0, flagged_at = NULL, updated_at = ? WHERE id = ? AND user_id = ?'
+      )
+        .bind(now, id, session.sub)
+        .run();
+
+      const updated = await env.DB.prepare(
+        'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
+      )
+        .bind(id, session.sub)
+        .first<UserWordRow>();
+      return jsonResponse(
+        { word: updated ? rowToUserWord(updated) : null },
+        200,
+        origin,
+        allowedOrigins
+      );
+    }
 
     if (isProgress && request.method === 'PATCH') {
       const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
@@ -424,7 +543,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
       );
     }
 
-    if (!isProgress && request.method === 'PUT') {
+    if (!subAction && request.method === 'PUT') {
       const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
       if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
       const validated = validateWordPayload(parsed.data);
@@ -442,7 +561,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
           {
             previewOnly: true,
             saved: false,
-            word: { ...rowToUserWord(existingRow), ...validated.value },
+            word: { ...rowToUserWord(existingRow), ...validated.value, flagged: false, flaggedAt: undefined },
           },
           200,
           origin,
@@ -455,7 +574,8 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         `UPDATE user_words SET
           word = ?, part_of_speech = ?, syllables = ?, definition = ?, definitions_json = ?,
           example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
-          antonyms_json = ?, spelling_tip = ?, tags_json = ?, updated_at = ?
+          antonyms_json = ?, spelling_tip = ?, tags_json = ?,
+          flagged = 0, flagged_at = NULL, updated_at = ?
          WHERE id = ? AND user_id = ?`
       )
         .bind(
@@ -488,7 +608,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
       );
     }
 
-    if (!isProgress && request.method === 'DELETE') {
+    if (!subAction && request.method === 'DELETE') {
       if (session.readOnly) {
         return jsonResponse({ previewOnly: true, saved: false, deleted: false }, 200, origin, allowedOrigins);
       }

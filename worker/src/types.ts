@@ -54,6 +54,8 @@ export interface UserWordRow {
   spelling_tip: string;
   tags_json: string;
   progress_json: string;
+  flagged?: number;
+  flagged_at?: string | null;
   created_at: string;
   updated_at: string;
 }

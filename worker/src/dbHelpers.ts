@@ -41,6 +41,8 @@ export function rowToUserWord(row: UserWordRow) {
     spellingTip: row.spelling_tip,
     tags: safeParse<string[]>(row.tags_json, []),
     progress: safeParse(row.progress_json, defaultWordProgress(row.created_at)),
+    flagged: Boolean(row.flagged),
+    flaggedAt: row.flagged_at || undefined,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
