@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   hashPin,
   isReservedUsername,
+  isTokenVersionValid,
   signSessionToken,
   validateFiveDigitPin,
   validateUsername,
@@ -348,6 +349,49 @@ describe('multi-user auth, PIN hashing & session tokens', () => {
 
     // Expired token must fail
     expect(await verifySessionToken(token, secret, nowSec + 4000)).toBeNull();
+  });
+
+  it('preserves token_version (tv) and revokes older user tokens after PIN reset', async () => {
+    const secret = 'test-session-secret-0123456789abcdef';
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const v1Token = await signSessionToken(
+      { sub: 'u_1234', username: 'maya', role: 'user', readOnly: false, tv: 1, exp: nowSec + 3600 },
+      secret
+    );
+    const v1Payload = await verifySessionToken(v1Token, secret, nowSec);
+    expect(v1Payload?.tv).toBe(1);
+
+    // Malformed tv values must be rejected
+    const badTvToken = await signSessionToken(
+      { sub: 'u_1234', username: 'maya', role: 'user', readOnly: false, tv: 0, exp: nowSec + 3600 },
+      secret
+    );
+    expect(await verifySessionToken(badTvToken, secret, nowSec)).toBeNull();
+
+    // Legacy token without tv (treated as version 1)
+    const legacyToken = await signSessionToken(
+      { sub: 'u_1234', username: 'maya', role: 'user', readOnly: false, exp: nowSec + 3600 },
+      secret
+    );
+    const legacyPayload = await verifySessionToken(legacyToken, secret, nowSec);
+    expect(legacyPayload?.tv).toBeUndefined();
+
+    // Both v1 and legacy tokens pass when DB token_version is 1
+    expect(isTokenVersionValid(v1Payload?.tv, 1)).toBe(true);
+    expect(isTokenVersionValid(legacyPayload?.tv, 1)).toBe(true);
+
+    // After Admin PIN reset increments token_version -> 2, both are revoked
+    expect(isTokenVersionValid(v1Payload?.tv, 2)).toBe(false);
+    expect(isTokenVersionValid(legacyPayload?.tv, 2)).toBe(false);
+
+    // Newly minted tv=2 token succeeds
+    const v2Token = await signSessionToken(
+      { sub: 'u_1234', username: 'maya', role: 'user', readOnly: false, tv: 2, exp: nowSec + 3600 },
+      secret
+    );
+    const v2Payload = await verifySessionToken(v2Token, secret, nowSec);
+    expect(isTokenVersionValid(v2Payload?.tv, 2)).toBe(true);
   });
 });
 

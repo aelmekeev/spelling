@@ -8,6 +8,8 @@ export interface SessionPayload {
   role: SessionRole;
   readOnly: boolean;
   adminUsername?: string;
+  /** Monotonic per-user token version; incremented on PIN reset to revoke prior sessions */
+  tv?: number;
   exp: number; // unix seconds
 }
 
@@ -172,6 +174,15 @@ export async function signSessionToken(
   return `wb1.${payloadB64}.${sigB64}`;
 }
 
+export function isTokenVersionValid(
+  tokenTv: number | undefined,
+  currentDbVersion: number | null | undefined
+): boolean {
+  const expected = Number(currentDbVersion ?? 1);
+  const actual = tokenTv ?? 1;
+  return Number.isInteger(expected) && expected >= 1 && actual === expected;
+}
+
 export async function verifySessionToken(
   token: string,
   secret: string,
@@ -205,12 +216,19 @@ export async function verifySessionToken(
     if (parsed.role !== 'user' && parsed.role !== 'admin' && parsed.role !== 'admin_preview') {
       return null;
     }
+    if (
+      parsed.tv !== undefined &&
+      (typeof parsed.tv !== 'number' || !Number.isInteger(parsed.tv) || parsed.tv < 1)
+    ) {
+      return null;
+    }
     return {
       sub: parsed.sub,
       username: parsed.username,
       role: parsed.role,
       readOnly: Boolean(parsed.readOnly) || parsed.role === 'admin_preview',
       adminUsername: parsed.adminUsername,
+      tv: parsed.tv,
       exp: parsed.exp,
     };
   } catch {

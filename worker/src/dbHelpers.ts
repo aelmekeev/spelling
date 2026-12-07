@@ -1,5 +1,5 @@
 import { utcDayKey } from '../../shared/aiLimits.ts';
-import { verifySessionToken, type SessionPayload } from '../../shared/auth.ts';
+import { isTokenVersionValid, verifySessionToken, type SessionPayload } from '../../shared/auth.ts';
 import type { StatsPracticeEvent } from '../../shared/stats.ts';
 import { defaultWordProgress } from '../../shared/validation.ts';
 import type { CommonWordRow, Env, PracticeEventRow, UserWordRow } from './types.ts';
@@ -101,7 +101,12 @@ export async function getSession(
   const token = auth.slice(7).trim();
   const session = await verifySessionToken(token, sessionSecret);
   if (!session) return null;
-  if (session.role === 'user' || session.role === 'admin_preview') {
+  if (session.role === 'user') {
+    const row = await env.DB.prepare('SELECT id, token_version FROM users WHERE id = ?')
+      .bind(session.sub)
+      .first<{ id: string; token_version: number }>();
+    if (!row || !isTokenVersionValid(session.tv, row.token_version)) return null;
+  } else if (session.role === 'admin_preview') {
     const exists = await env.DB.prepare('SELECT id FROM users WHERE id = ?')
       .bind(session.sub)
       .first<{ id: string }>();

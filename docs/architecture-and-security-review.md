@@ -10,7 +10,6 @@ The sections below highlight the remaining security, scalability, operational, a
 
 | Priority | Category | Concern | Location(s) |
 | :---: | :--- | :--- | :--- |
-| **High** | Security | No session revocation on Admin PIN reset (a lost/compromised device keeps 90-day access) | `worker/src/dbHelpers.ts`, `worker/src/routes/admin.ts`, `shared/auth.ts` |
 | **High** | Security | Login brute-force bucket is keyed by `(username, IP)` only — lacks a global per-username lockout against rotating IPs; `/api/auth/register` does not throttle failed `FAMILY_INVITE_CODE` guesses | `worker/src/routes/auth.ts` |
 | **Medium** | Cost / Safety | Elevated bulk-import Gemini caps (`300`/10m, `800`/day, `$5`/mo) are currently active in `ai-limits.json` and `worker/wrangler.toml`; browser-only mode (`directGemini.ts`) does not enforce `ai-limits.json` | `ai-limits.json`, `worker/wrangler.toml`, `src/lib/storage/directGemini.ts` |
 | **Medium** | Security | `localStorage` holds 90-day Bearer tokens with no `<meta http-equiv="Content-Security-Policy">` on GitHub Pages | `index.html`, `src/lib/storage/session.ts` |
@@ -23,12 +22,7 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ## 1. Security Concerns
 
-### 1.1 No Token Revocation on PIN Reset (High)
-- **Current behaviour**: Student session tokens are stateless HMAC-SHA256 tokens valid for **90 days**. `getSession` (`worker/src/dbHelpers.ts`) checks signature, expiry, and `SELECT id FROM users WHERE id = ?`.
-- **Risk**: If a student's PIN leaks or a shared device is lost, resetting the PIN via Admin → **Reset PIN** updates `pin_salt` / `pin_hash` in `users`, **but previously issued 90-day tokens remain valid** until expiry.
-- **Fix**: Add `token_version INTEGER NOT NULL DEFAULT 1` to `users`, embed `tv` in the signed token payload, verify `row.token_version === session.tv` in `getSession`, and increment `token_version = token_version + 1` on PIN reset.
-
-### 1.2 5-Digit PIN & Invite Code Brute-Force Surface (High)
+### 1.1 5-Digit PIN & Invite Code Brute-Force Surface (High)
 - **Current behaviour**:
   - A 5-digit PIN has 100,000 possible values.
   - Login throttling in `worker/src/routes/auth.ts` checks `login:${username}:${ip}` (5 failures / 15 min) and `login_ip:${ip}` (15 failures / 15 min).
@@ -41,14 +35,14 @@ The sections below highlight the remaining security, scalability, operational, a
   - Throttle failed `FAMILY_INVITE_CODE` attempts per IP (e.g. 10 failures / 15 min).
   - Keep `FAMILY_INVITE_CODE` long and random (12+ characters).
 
-### 1.3 Bearer Tokens in `localStorage` Without CSP on GitHub Pages (Medium)
+### 1.2 Bearer Tokens in `localStorage` Without CSP on GitHub Pages (Medium)
 - **Current behaviour**: Session tokens (and in browser-only mode, `geminiApiKey`) are stored in `localStorage`, and `index.html` has no `<meta http-equiv="Content-Security-Policy">` tag (GitHub Pages does not support custom HTTP response headers).
 - **Risk**: While React escapes rendered values and `sanitizePlainText` strips `<`/`>`, any future XSS vulnerability or compromised dependency could read `localStorage`.
 - **Fix**:
   - Add a strict `<meta http-equiv="Content-Security-Policy">` to `index.html` (restricting `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, and explicit `connect-src` allowlist).
   - Longer-term (if hosting the frontend on Cloudflare Pages under the same site/domain as the Worker), migrate sessions to `HttpOnly; Secure; SameSite=Strict` cookies.
 
-### 1.4 Non-Atomic Rate Limit & Auth Failure Counters in D1 (Low–Medium)
+### 1.3 Non-Atomic Rate Limit & Auth Failure Counters in D1 (Low–Medium)
 - **Current behaviour**: `checkAiRateLimit` (`worker/src/limits.ts`) and `recordAuthFailure` (`worker/src/routes/auth.ts`) perform `SELECT` followed by `INSERT`/`UPDATE` in two queries.
 - **Risk**: Concurrent bursts from the same IP can slightly race the limit, and each check consumes 2 D1 queries instead of 1.
 - **Fix**: Replace with a single atomic `INSERT ... ON CONFLICT(bucket_key) DO UPDATE ... RETURNING count` SQL statement.
@@ -114,9 +108,8 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ### Quick Wins
 1. **Dial back `ai-limits.json` & `worker/wrangler.toml`** after bulk word imports and redeploy Worker.
-2. **Add `token_version` to `users`** so Admin PIN resets immediately revoke old 90-day tokens.
-3. **Add per-username login lockout + invite-code IP throttling** in `worker/src/routes/auth.ts`.
-4. **Add `<meta http-equiv="Content-Security-Policy">`** to `index.html`.
+2. **Add per-username login lockout + invite-code IP throttling** in `worker/src/routes/auth.ts`.
+3. **Add `<meta http-equiv="Content-Security-Policy">`** to `index.html`.
 
 ### Medium-Term Improvements
 1. **Fix `GET /api/stats` 500-event cap** via SQL `GROUP BY mode, outcome` aggregation.

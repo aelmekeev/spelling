@@ -109,7 +109,7 @@ Defined in [`worker/schema.sql`](../worker/schema.sql):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
-| `users` | Registered student accounts (Admin is NOT stored here) | `id` (PK), `username`, `username_lower` (UNIQUE), `pin_salt`, `pin_hash`, `created_at`, `last_login_at`. Index on `created_at DESC`. |
+| `users` | Registered student accounts (Admin is NOT stored here) | `id` (PK), `username`, `username_lower` (UNIQUE), `pin_salt`, `pin_hash`, `token_version`, `created_at`, `last_login_at`. Index on `created_at DESC`. |
 | `common_words` | Shared dictionary curated by Admin & contributed by students | `id` (PK), `word`, `word_lower`, `part_of_speech`, `syllables`, `definition`, `definitions_json`, `example_sentences_json`, `distractors_json`, `synonyms_json`, `antonyms_json`, `spelling_tip`, `tags_json`, `curated_by_admin`, `created_by`, `flagged`, `flag_reason`, `flagged_by`, `flagged_at`, timestamps. Index: `(word_lower, curated_by_admin DESC, flagged ASC, updated_at DESC)`. |
 | `user_words` | Per-user personal word cards & Leitner progress | `id` (PK), `user_id` (FK → `users` CASCADE), `common_word_id`, word fields + `definitions_json`, `tags_json`, `progress_json`, timestamps. Index: `(user_id, created_at DESC)`. |
 | `practice_events` | Append-only history of completed practice cards | `id` (PK), `user_id` (FK → `users` CASCADE), `user_word_id`, `word`, `mode`, `outcome`, `created_at`. Index: `(user_id, created_at DESC)`. |
@@ -135,8 +135,9 @@ Defined in [`worker/schema.sql`](../worker/schema.sql):
 - **Admin auth**: `ADMIN_USERNAME` and `ADMIN_PIN` live exclusively in Cloudflare Worker secrets and are checked with constant-time SHA-256 digest comparison (`timingSafeEqualStrings`).
 - **Student auth**: 5-digit PINs are hashed with a random 16-byte salt + **PBKDF2-SHA256 (100,000 iterations)** via Web Crypto (`crypto.subtle`).
 - **Session token format**: `wb1.<base64url(JSON payload)>.<base64url(HMAC-SHA256)>` signed with `SESSION_SECRET`.
-  - Payload fields: `{ sub, username, role: 'user' | 'admin' | 'admin_preview', readOnly, adminUsername?, exp }`.
+  - Payload fields: `{ sub, username, role: 'user' | 'admin' | 'admin_preview', readOnly, adminUsername?, tv?, exp }`.
   - Lifetimes: **90 days** (`user`), **12 hours** (`admin`), **2 hours** (`admin_preview`).
+  - **Session revocation**: Each student row stores `token_version` (starting at `1`), embedded as `tv` in issued tokens and checked in `getSession`. Resetting a student's PIN increments `token_version`, immediately revoking all previously issued tokens on every device.
   - Sent via `Authorization: Bearer <token>`.
 - **Admin Preview safety**:
   - `POST /api/admin/preview` mints a 2-hour `admin_preview` token with `readOnly: true`.
@@ -186,7 +187,7 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 | :--- | :--- | :--- |
 | `GET /api/admin/users` | Admin | Lists all students with word count, mastery counts, 7d attempts, plus flagged count & signup quota. |
 | `GET /api/admin/users/:id/stats` | Admin | Full stats payload for a specific student. |
-| `POST /api/admin/users/:id/reset-pin` | Admin | Sets a new salted PBKDF2-hashed 5-digit PIN for a student. |
+| `POST /api/admin/users/:id/reset-pin` | Admin | Sets a new salted PBKDF2-hashed 5-digit PIN and increments `token_version` to revoke all existing sessions for that student. |
 | `DELETE /api/admin/users/:id` | Admin | Deletes a student along with their `user_words` and `practice_events`. |
 | `POST /api/admin/preview` | Admin | Mints a 2-hour read-only `admin_preview` token for `{ userId }`. |
 

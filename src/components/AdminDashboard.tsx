@@ -158,7 +158,9 @@ export function AdminDashboard({
     setError(null);
     try {
       await remoteAdminResetUserPin(serverCfg, resetTarget.id, check.value);
-      setStatusMsg(`Updated 5-digit PIN for ${resetTarget.username}.`);
+      setStatusMsg(
+        `Updated 5-digit PIN for ${resetTarget.username} and signed out existing devices.`
+      );
       setResetTarget(null);
       setNewPin('');
     } catch (err) {

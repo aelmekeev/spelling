@@ -131,7 +131,9 @@ export async function handleAdminRoutes(ctx: AuthedRequestContext): Promise<Resp
     const pinCheck = validateFiveDigitPin((parsed.data as { pin?: unknown })?.pin);
     if (!pinCheck.ok) return jsonResponse({ error: pinCheck.error }, 400, origin, allowedOrigins);
     const { saltHex, hashHex } = await hashPin(pinCheck.value);
-    const res = await env.DB.prepare('UPDATE users SET pin_salt = ?, pin_hash = ? WHERE id = ?')
+    const res = await env.DB.prepare(
+      'UPDATE users SET pin_salt = ?, pin_hash = ?, token_version = token_version + 1 WHERE id = ?'
+    )
       .bind(saltHex, hashHex, idCheck.value)
       .run();
     if ((res.meta?.changes ?? 0) === 0) {

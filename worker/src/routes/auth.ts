@@ -135,15 +135,15 @@ export async function handlePublicRoutes(ctx: RequestContext): Promise<Response 
     const now = new Date().toISOString();
 
     await env.DB.prepare(
-      `INSERT INTO users (id, username, username_lower, pin_salt, pin_hash, created_at, last_login_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO users (id, username, username_lower, pin_salt, pin_hash, token_version, created_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?)`
     )
       .bind(id, userCheck.value, lower, saltHex, hashHex, now, now)
       .run();
 
     const exp = Math.floor(Date.now() / 1000) + 90 * 24 * 3600;
     const token = await signSessionToken(
-      { sub: id, username: userCheck.value, role: 'user', readOnly: false, exp },
+      { sub: id, username: userCheck.value, role: 'user', readOnly: false, tv: 1, exp },
       sessionSecret
     );
     return jsonResponse(
@@ -201,10 +201,16 @@ export async function handlePublicRoutes(ctx: RequestContext): Promise<Response 
     }
 
     const userRow = await env.DB.prepare(
-      'SELECT id, username, pin_salt, pin_hash FROM users WHERE username_lower = ?'
+      'SELECT id, username, pin_salt, pin_hash, token_version FROM users WHERE username_lower = ?'
     )
       .bind(lower)
-      .first<{ id: string; username: string; pin_salt: string; pin_hash: string }>();
+      .first<{
+        id: string;
+        username: string;
+        pin_salt: string;
+        pin_hash: string;
+        token_version: number;
+      }>();
 
     if (!userRow || !(await verifyPin(rawPin, userRow.pin_salt, userRow.pin_hash))) {
       await Promise.all([
@@ -221,8 +227,9 @@ export async function handlePublicRoutes(ctx: RequestContext): Promise<Response 
       .run();
 
     const exp = Math.floor(Date.now() / 1000) + 90 * 24 * 3600;
+    const tv = Number(userRow.token_version ?? 1);
     const token = await signSessionToken(
-      { sub: userRow.id, username: userRow.username, role: 'user', readOnly: false, exp },
+      { sub: userRow.id, username: userRow.username, role: 'user', readOnly: false, tv, exp },
       sessionSecret
     );
     return jsonResponse(

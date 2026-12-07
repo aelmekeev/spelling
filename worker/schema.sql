@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS users (
   username_lower TEXT NOT NULL UNIQUE,
   pin_salt TEXT NOT NULL,
   pin_hash TEXT NOT NULL,
+  token_version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   last_login_at TEXT
 );
