@@ -10,7 +10,6 @@ The sections below highlight the remaining security, scalability, operational, a
 
 | Priority | Category | Concern | Location(s) |
 | :---: | :--- | :--- | :--- |
-| **Medium** | Security | `localStorage` holds 90-day Bearer tokens with no `<meta http-equiv="Content-Security-Policy">` on GitHub Pages | `index.html`, `src/lib/storage/session.ts` |
 | **Medium** | Correctness / Scale | Stats truncate at 500 recent `practice_events`; tag endpoints scan up to 2,000 `common_words` rows & parse `tags_json` in JS | `worker/src/routes/words.ts`, `worker/src/routes/admin.ts`, `worker/src/routes/commonWords.ts` |
 | **Medium** | Operations / Migrations | Cloudflare D1 schema (`worker/schema.sql`) has no versioned migration files (`worker/migrations/*.sql`) | `worker/schema.sql`, `worker/wrangler.toml` |
 | **Medium** | Testing | Unit tests cover pure `shared/` and `src/lib/` logic only — zero HTTP integration tests for Worker routes and zero UI tests | `tests/core.test.ts` |
@@ -20,12 +19,9 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ## 1. Security Concerns
 
-### 1.1 Bearer Tokens in `localStorage` Without CSP on GitHub Pages (Medium)
-- **Current behaviour**: Session tokens (and in browser-only mode, `geminiApiKey`) are stored in `localStorage`, and `index.html` has no `<meta http-equiv="Content-Security-Policy">` tag (GitHub Pages does not support custom HTTP response headers).
-- **Risk**: While React escapes rendered values and `sanitizePlainText` strips `<`/`>`, any future XSS vulnerability or compromised dependency could read `localStorage`.
-- **Fix**:
-  - Add a strict `<meta http-equiv="Content-Security-Policy">` to `index.html` (restricting `script-src 'self'`, `object-src 'none'`, `base-uri 'self'`, and explicit `connect-src` allowlist).
-  - Longer-term (if hosting the frontend on Cloudflare Pages under the same site/domain as the Worker), migrate sessions to `HttpOnly; Secure; SameSite=Strict` cookies.
+### 1.1 Bearer Tokens Stored in `localStorage` (Low — Trade-off of GitHub Pages Hosting)
+- **Current behaviour**: Because the frontend is hosted on `github.io` and the Worker on `workers.dev` (cross-site), signed Bearer tokens are stored in `localStorage` (mitigated by strict React escaping, `sanitizePlainText`, and a build-time `<meta http-equiv="Content-Security-Policy">` with `script-src 'self'`).
+- **Future hardening option**: If frontend hosting ever moves to Cloudflare Pages under the same site/domain as the Worker, migrate sessions to `HttpOnly; Secure; SameSite=Strict` cookies so tokens are inaccessible to JavaScript.
 
 ### 1.2 Non-Atomic AI Rate Limit Counter in D1 (Low)
 - **Current behaviour**: `checkAiRateLimit` (`worker/src/limits.ts`) performs `SELECT` followed by `INSERT`/`UPDATE` in two queries.
@@ -85,8 +81,7 @@ The sections below highlight the remaining security, scalability, operational, a
 ## 5. Prioritised Action Plan
 
 ### Quick Wins
-1. **Add `<meta http-equiv="Content-Security-Policy">`** to `index.html`.
-2. **Make `checkAiRateLimit` atomic** in `worker/src/limits.ts`.
+1. **Make `checkAiRateLimit` atomic** in `worker/src/limits.ts`.
 
 ### Medium-Term Improvements
 1. **Fix `GET /api/stats` 500-event cap** via SQL `GROUP BY mode, outcome` aggregation.

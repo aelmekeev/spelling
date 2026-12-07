@@ -155,6 +155,7 @@ Gemini API usage caps are configured in config files (never editable from the ap
 
 - **User & Admin Auth**: Admin credentials (`ADMIN_USERNAME` + `ADMIN_PIN`) live strictly in Worker secrets; normal users register with a username + 5-digit PIN hashed with per-user salted PBKDF2-SHA256 (100,000 iterations), capped at **3 new users per UTC day**, with optional `FAMILY_INVITE_CODE` and 15-minute login brute-force throttling.
 - **Read-Only Admin Preview**: Admin impersonation tokens carry `role: 'admin_preview', readOnly: true`; the Worker enforces zero D1 writes on every mutating endpoint while letting Admin test sessions end-to-end.
+- **Strict Content-Security-Policy**: Production builds inject a `<meta http-equiv="Content-Security-Policy">` (`script-src 'self'`, `object-src 'none'`, pinned `connect-src` to your configured Worker origin and Gemini API).
 - **Strict CORS allowlist**: Only exact origins listed in `ALLOWED_ORIGINS` are permitted (never `*`).
 - **Input & payload limits**: Strict character/length validation on words, tags, and JSON fields; bounded body sizes (64 KB JSON, 2.5 MB audio) enforced while streaming; MIME allowlist for voice uploads.
 - **Prompt-injection defence**: User inputs are wrapped in explicit data delimiters, Gemini is constrained to strict JSON Schemas, and all AI outputs are re-validated before storage or display.

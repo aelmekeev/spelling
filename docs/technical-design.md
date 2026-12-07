@@ -51,6 +51,7 @@ flowchart LR
 ├── shared/                     # Isomorphic TypeScript shared by frontend & Cloudflare Worker
 │   ├── aiLimits.ts             # Usage bucket math, token extraction, cost estimation, budget check
 │   ├── auth.ts                 # Username/PIN validation, Web Crypto PBKDF2, HMAC-SHA256 tokens
+│   ├── csp.ts                  # Production Content-Security-Policy meta tag builder
 │   ├── geminiPrompts.ts        # Prompt templates, JSON schemas, response extractors, default models
 │   ├── stats.ts                # Single computeUserStats aggregator (used by Worker & local mode)
 │   ├── validation.ts           # Input sanitisation, word/progress/TTS/explain/enrichment validators
@@ -222,7 +223,7 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 
 - **CI/CD ([`.github/workflows/deploy-pages.yml`](../.github/workflows/deploy-pages.yml))**:
   - On push to `main`: `npm ci` (root & `worker/`) → `npm test` → `npm run typecheck` (Worker) → `npm run build` (injecting `VITE_DEFAULT_SERVER_URL`) → deploys `dist/` to GitHub Pages.
-  - `vite.config.ts` uses `base: './'` so the bundle works both at root (`/`) and under a GitHub Pages subpath (`/spelling/`).
+  - `vite.config.ts` uses `base: './'` (for GitHub Pages subpaths) and injects a strict `<meta http-equiv="Content-Security-Policy">` into `dist/index.html` at build time (`script-src 'self'`, `object-src 'none'`, pinning `connect-src` to the configured `VITE_DEFAULT_SERVER_URL` origin plus `https://generativelanguage.googleapis.com`).
 - **Cloudflare Worker ([`worker/wrangler.toml`](../worker/wrangler.toml))**:
   - Local backend dev: copy `worker/.dev.vars.example` to `worker/.dev.vars`, then run `npm run worker:dev` alongside `npm run dev`.
   - Production deploy: `npm run worker:deploy`.
