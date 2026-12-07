@@ -10,7 +10,6 @@ The sections below highlight the remaining security, scalability, operational, a
 
 | Priority | Category | Concern | Location(s) |
 | :---: | :--- | :--- | :--- |
-| **Medium** | Cost / Safety | Elevated bulk-import Gemini caps (`300`/10m, `800`/day, `$5`/mo) are currently active in `ai-limits.json` and `worker/wrangler.toml`; browser-only mode (`directGemini.ts`) does not enforce `ai-limits.json` | `ai-limits.json`, `worker/wrangler.toml`, `src/lib/storage/directGemini.ts` |
 | **Medium** | Security | `localStorage` holds 90-day Bearer tokens with no `<meta http-equiv="Content-Security-Policy">` on GitHub Pages | `index.html`, `src/lib/storage/session.ts` |
 | **Medium** | Correctness / Scale | Stats truncate at 500 recent `practice_events`; tag endpoints scan up to 2,000 `common_words` rows & parse `tags_json` in JS | `worker/src/routes/words.ts`, `worker/src/routes/admin.ts`, `worker/src/routes/commonWords.ts` |
 | **Medium** | Operations / Migrations | Cloudflare D1 schema (`worker/schema.sql`) has no versioned migration files (`worker/migrations/*.sql`) | `worker/schema.sql`, `worker/wrangler.toml` |
@@ -65,19 +64,12 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ---
 
-## 3. Operational, Cost & UX Notes
+## 3. Operational & UX Notes
 
-### 3.1 Elevated Temporary Gemini Caps Currently Active (Medium)
-- `ai-limits.json` and `worker/wrangler.toml` currently have elevated bulk-import caps (`300` calls / 10 min, `800`/day, `550` enrich/day, `250` TTS/day, `$5.00`/month).
-- **Action**: Once large bulk word imports are complete, dial these back down to everyday values (e.g. `40` / 10 min, `120`/day, `40` enrich/day, `80` TTS/day, `$2.00`/month) and run `npm run worker:deploy`.
-
-### 3.2 Browser-Only Mode Does Not Enforce `ai-limits.json` (Medium)
-- `src/lib/storage/directGemini.ts` calls the Gemini API directly without checking `shared/aiLimits.ts` counters in `localStorage`. If browser-only mode is used with a personal API key, wiring `shared/aiLimits.ts` into `directGemini.ts` closes that gap.
-
-### 3.3 Unbounded Audio Caches (Low)
+### 3.1 Unbounded Audio Caches (Low)
 - Neither browser `IndexedDB` (`audio_cache`) nor Cloudflare R2 (`AUDIO_CACHE`) has an eviction policy. Adding an R2 lifecycle rule (e.g. expire objects after 365 days) keeps storage bounded automatically.
 
-### 3.4 Logged-In Student Settings Visibility & Minor Hook Nit (Low)
+### 3.2 Logged-In Student Settings Visibility & Minor Hook Nit (Low)
 - `SettingsDialog.tsx` hides **Voice reader**, **Gemini voice**, and **Clear cached audio** for logged-in students (alongside Worker URL settings). Moving voice preferences into the Look & Practice card would let students adjust voices without exposing connection settings.
 - `ExplainPractice.tsx:82`: `useCallback` dependency array lists `[settings, word.word, word.definition]` instead of `[settings, word]`.
 
@@ -93,11 +85,10 @@ The sections below highlight the remaining security, scalability, operational, a
 ## 5. Prioritised Action Plan
 
 ### Quick Wins
-1. **Dial back `ai-limits.json` & `worker/wrangler.toml`** after bulk word imports and redeploy Worker.
-2. **Add `<meta http-equiv="Content-Security-Policy">`** to `index.html`.
+1. **Add `<meta http-equiv="Content-Security-Policy">`** to `index.html`.
+2. **Make `checkAiRateLimit` atomic** in `worker/src/limits.ts`.
 
 ### Medium-Term Improvements
 1. **Fix `GET /api/stats` 500-event cap** via SQL `GROUP BY mode, outcome` aggregation.
 2. **Add Worker route integration tests** (using Vitest + Miniflare or mocked D1/R2) covering Auth, IDOR, Admin Preview read-only enforcement, and Bulk Add.
 3. **Adopt Wrangler D1 migrations** (`worker/migrations/`) and normalize `common_word_tags` before the common database approaches 1,500+ words.
-4. **Wire `shared/aiLimits.ts` into `directGemini.ts`** for consistent budget protection in browser-only mode.

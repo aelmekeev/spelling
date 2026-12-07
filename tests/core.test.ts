@@ -20,6 +20,8 @@ import {
   estimateCallCostUsd,
   extractTokenUsage,
   normalizeLimitsConfig,
+  normalizeUsageSnapshot,
+  recordUsageInSnapshot,
 } from '../shared/aiLimits.ts';
 import {
   defaultWordProgress,
@@ -303,6 +305,38 @@ describe('Gemini AI usage limits & cost protection', () => {
     expect(updated.ttsRequests).toBe(1);
     expect(updated.inputTokens).toBe(1000);
     expect(updated.estimatedCostUsd).toBe(cost);
+  });
+
+  it('rolls over daily/monthly usage snapshots and enforces browser-mode budget', () => {
+    const day1 = new Date('2026-12-07T10:00:00.000Z');
+    let snap = normalizeUsageSnapshot(null, cfg, day1);
+    snap = recordUsageInSnapshot(
+      snap,
+      cfg,
+      'enrich',
+      { usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 100 } },
+      day1
+    );
+    snap = recordUsageInSnapshot(
+      snap,
+      cfg,
+      'enrich',
+      { usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 100 } },
+      new Date('2026-12-07T10:01:00.000Z')
+    );
+
+    // Daily enrich cap (2) is now reached
+    expect(checkAiBudget(cfg, snap, 'enrich', new Date('2026-12-07T10:02:00.000Z').getTime()).allowed).toBe(
+      false
+    );
+
+    // Next UTC day resets daily bucket & prunes old burst timestamps while preserving monthly totals
+    const day2 = new Date('2026-12-08T08:00:00.000Z');
+    const rolled = normalizeUsageSnapshot(snap, cfg, day2);
+    expect(rolled.day.totalRequests).toBe(0);
+    expect(rolled.month.totalRequests).toBe(2);
+    expect(rolled.recentTimestamps).toEqual([]);
+    expect(checkAiBudget(cfg, rolled, 'enrich', day2.getTime()).allowed).toBe(true);
   });
 });
 

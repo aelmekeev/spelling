@@ -73,7 +73,7 @@ flowchart LR
 │   │   └── storage/
 │   │       ├── adapter.ts      # Facade routing between remote-server and local-browser modes
 │   │       ├── remoteApi.ts    # Typed fetch client for the Cloudflare Worker API
-│   │       ├── directGemini.ts # Direct browser -> Gemini calls (local-browser mode only)
+│   │       ├── directGemini.ts # Direct browser -> Gemini calls with localStorage ai-limits enforcement
 │   │       ├── indexedDb.ts    # IndexedDB wrapper (words store + audio_cache store)
 │   │       └── session.ts      # localStorage persistence for signed Bearer token & adminBackup
 │   └── components/             # UI components (Header, HomeDashboard, Spelling/Meaning/Explain,

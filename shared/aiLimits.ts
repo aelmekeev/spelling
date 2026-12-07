@@ -244,3 +244,47 @@ export function applyUsageToBucket(
     estimatedCostUsd: Number((bucket.estimatedCostUsd + costUsd).toFixed(6)),
   };
 }
+
+export function normalizeUsageSnapshot(
+  raw: Partial<AiUsageSnapshot> | null | undefined,
+  config: AiLimitsConfig,
+  now = new Date()
+): AiUsageSnapshot {
+  const dayKey = utcDayKey(now);
+  const monthKey = utcMonthKey(now);
+  const nowMs = now.getTime();
+  const windowMs = config.burstWindowMinutes * 60 * 1000;
+  const recentTimestamps = Array.isArray(raw?.recentTimestamps)
+    ? raw.recentTimestamps.filter(
+        (ts) => typeof ts === 'number' && Number.isFinite(ts) && nowMs - ts < windowMs
+      )
+    : [];
+
+  return {
+    dayKey,
+    monthKey,
+    day: raw?.dayKey === dayKey && raw.day ? { ...emptyBucket(), ...raw.day } : emptyBucket(),
+    month:
+      raw?.monthKey === monthKey && raw.month ? { ...emptyBucket(), ...raw.month } : emptyBucket(),
+    recentTimestamps,
+  };
+}
+
+export function recordUsageInSnapshot(
+  snapshot: AiUsageSnapshot,
+  config: AiLimitsConfig,
+  kind: AiEndpointKind,
+  apiResponse: unknown,
+  now = new Date()
+): AiUsageSnapshot {
+  const fresh = normalizeUsageSnapshot(snapshot, config, now);
+  const { inputTokens, outputTokens } = extractTokenUsage(apiResponse);
+  const costUsd = estimateCallCostUsd(config, kind, inputTokens, outputTokens);
+  return {
+    dayKey: fresh.dayKey,
+    monthKey: fresh.monthKey,
+    day: applyUsageToBucket(fresh.day, kind, inputTokens, outputTokens, costUsd),
+    month: applyUsageToBucket(fresh.month, kind, inputTokens, outputTokens, costUsd),
+    recentTimestamps: [...fresh.recentTimestamps, now.getTime()],
+  };
+}

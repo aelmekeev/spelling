@@ -137,15 +137,15 @@ Publish `dist/` to GitHub Pages, open **Settings** → **This device only**, and
 
 ## Gemini Usage Limits & Cost Protection
 
-Gemini API usage caps are configured in config files (never editable from the app UI) and enforced by the Cloudflare Worker before every Gemini request:
+Gemini API usage caps are configured in config files (never editable from the app UI) and enforced before every Gemini request across both **Shared Server (Cloudflare Worker)** and **Browser-Only (`local-browser`)** modes:
 
 - **Primary config file**: [`ai-limits.json`](./ai-limits.json)
   - `enabled`: Master kill-switch (`false` blocks all Gemini calls immediately).
-  - `burstWindowMinutes` / `maxRequestsPerBurstWindow`: Short-term per-IP burst cap.
-  - `perDay`: Daily caps on `totalRequests`, `enrichRequests`, `ttsRequests`, `explainRequests`, and `estimatedTokens`.
-  - `perMonth`: Monthly caps on `totalRequests`, `estimatedTokens`, and `estimatedCostUsd`.
+  - `burstWindowMinutes` / `maxRequestsPerBurstWindow`: Short-term burst cap (`80` calls / `10` min).
+  - `perDay`: Daily caps on `totalRequests` (`450`), `enrichRequests` (`80`), `ttsRequests` (`320`), `explainRequests` (`80`), and `estimatedTokens` (`600,000`).
+  - `perMonth`: Monthly caps on `totalRequests` (`4,000`), `estimatedTokens` (`6,000,000`), and `estimatedCostUsd` (`$5.00`).
 - **Cached audio is free**: Replaying previously generated TTS clips (from browser IndexedDB or Cloudflare R2 `AUDIO_CACHE`) never counts against your Gemini limits.
-- **Persistence**: Usage counters are persisted in Cloudflare D1 (`ai_usage` table).
+- **Persistence**: Cloudflare Worker persists counters in D1 (`ai_usage` table); browser-only mode persists counters in `localStorage`.
 - **Deployment overrides** (`worker/wrangler.toml` `[vars]`): `AI_DISABLED`, `MAX_NEW_USERS_PER_DAY`, `AI_RATE_LIMIT_PER_10M`, `AI_MAX_DAILY_REQUESTS`, `AI_MAX_MONTHLY_REQUESTS`, `AI_MAX_MONTHLY_COST_USD`.
 - **Read-only usage check**: `GET /api/ai/usage` returns today's and this month's request/token/cost totals alongside active limits.
 

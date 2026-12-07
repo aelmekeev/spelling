@@ -1,3 +1,13 @@
+import rawLimitsJson from '../../../ai-limits.json';
+import {
+  checkAiBudget,
+  normalizeLimitsConfig,
+  normalizeUsageSnapshot,
+  recordUsageInSnapshot,
+  type AiEndpointKind,
+  type AiLimitsConfig,
+  type AiUsageSnapshot,
+} from '../../../shared/aiLimits.ts';
 import {
   buildEnrichPayload,
   buildExplainPayload,
@@ -17,16 +27,46 @@ import {
 import { base64ToBytes, parsePcmRateFromMime, pcm16ToWav } from '../../../shared/wav.ts';
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const BROWSER_USAGE_KEY = 'wordbook_11plus_ai_usage_v1';
+const BROWSER_AI_LIMITS = normalizeLimitsConfig(rawLimitsJson as Partial<AiLimitsConfig>);
+
+function loadBrowserUsageSnapshot(now = new Date()): AiUsageSnapshot {
+  try {
+    const raw = localStorage.getItem(BROWSER_USAGE_KEY);
+    if (!raw) return normalizeUsageSnapshot(null, BROWSER_AI_LIMITS, now);
+    const parsed = JSON.parse(raw) as Partial<AiUsageSnapshot>;
+    return normalizeUsageSnapshot(parsed, BROWSER_AI_LIMITS, now);
+  } catch {
+    return normalizeUsageSnapshot(null, BROWSER_AI_LIMITS, now);
+  }
+}
+
+function saveBrowserUsageSnapshot(snapshot: AiUsageSnapshot): void {
+  try {
+    localStorage.setItem(BROWSER_USAGE_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Best-effort persistence when storage quota is unavailable
+  }
+}
 
 async function callGemini(
   apiKey: string,
   model: string,
   payload: unknown,
+  kind: AiEndpointKind,
   timeoutMs = 28000
 ): Promise<unknown> {
   if (!apiKey.trim()) {
     throw new Error('Add your Gemini API key in Settings (or connect a server) to use AI features.');
   }
+
+  const now = new Date();
+  const snapshot = loadBrowserUsageSnapshot(now);
+  const budget = checkAiBudget(BROWSER_AI_LIMITS, snapshot, kind, now.getTime());
+  if (!budget.allowed) {
+    throw new Error(budget.reason || 'Gemini AI usage limit reached.');
+  }
+
   const safeModel = model.trim().replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -54,7 +94,10 @@ async function callGemini(
       }
       throw new Error(detail);
     }
-    return await res.json();
+    const data = await res.json();
+    const updated = recordUsageInSnapshot(snapshot, BROWSER_AI_LIMITS, kind, data, new Date());
+    saveBrowserUsageSnapshot(updated);
+    return data;
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error('Request to Gemini timed out. Please try again.');
@@ -72,7 +115,7 @@ export async function directGeminiEnrich(
   note = ''
 ): Promise<ValidatedEnrichment> {
   const payload = buildEnrichPayload(word, note);
-  const raw = await callGemini(apiKey, model || DEFAULT_GEMINI_MODEL, payload);
+  const raw = await callGemini(apiKey, model || DEFAULT_GEMINI_MODEL, payload, 'enrich');
   const text = extractGeminiText(raw);
   if (!text) {
     throw new Error('Gemini returned an empty response.');
@@ -103,7 +146,7 @@ export async function directGeminiExplain(
     params.audioBase64,
     params.mimeType
   );
-  const raw = await callGemini(apiKey, model || DEFAULT_GEMINI_MODEL, payload, 35000);
+  const raw = await callGemini(apiKey, model || DEFAULT_GEMINI_MODEL, payload, 'explain', 35000);
   const text = extractGeminiText(raw);
   if (!text) {
     throw new Error('Gemini returned an empty evaluation.');
@@ -127,7 +170,7 @@ export async function directGeminiTts(
   params: { text: string; kind: 'word' | 'sentence'; voice: GeminiVoice }
 ): Promise<Blob> {
   const payload = buildTtsPayload(params.text, params.kind, params.voice);
-  const raw = await callGemini(apiKey, ttsModel || DEFAULT_GEMINI_TTS_MODEL, payload, 12000);
+  const raw = await callGemini(apiKey, ttsModel || DEFAULT_GEMINI_TTS_MODEL, payload, 'tts', 12000);
   const audio = extractGeminiAudio(raw);
   if (!audio) {
     throw new Error('Gemini TTS did not return audio.');
