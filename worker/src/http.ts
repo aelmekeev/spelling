@@ -21,6 +21,7 @@ export function securityHeaders(origin: string | null, allowed: Set<string>): He
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
     headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    headers.set('Access-Control-Expose-Headers', 'X-Audio-Version, X-Audio-Cache');
     headers.set('Access-Control-Max-Age', '600');
   }
   return headers;

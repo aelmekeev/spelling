@@ -407,7 +407,14 @@ export function WordLibrary({
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => void speakText({ text: w.word, kind: 'word', settings })}
+                      onClick={() =>
+                        void speakText({
+                          text: w.word,
+                          kind: 'word',
+                          settings,
+                          audioVersion: w.audioVersion,
+                        })
+                      }
                       aria-label={`Say ${w.word}`}
                     >
                       Say

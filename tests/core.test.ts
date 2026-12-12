@@ -33,6 +33,7 @@ import {
   validateWordText,
 } from '../shared/validation.ts';
 import { pcm16ToWav } from '../shared/wav.ts';
+import { makeTtsCacheKey } from '../src/lib/audio.ts';
 import { parseBulkWordsInput, runWithRetries } from '../src/lib/bulkImport.ts';
 import { diffSpelling, isSpellingExactMatch, maskWordInSentence } from '../src/lib/diff.ts';
 import { buildMeaningChoices } from '../src/lib/meaningOptions.ts';
@@ -272,6 +273,16 @@ describe('pcm16ToWav', () => {
     const view = new DataView(wav.buffer);
     expect(view.getUint32(24, true)).toBe(24000);
     expect(view.getUint32(40, true)).toBe(8);
+  });
+
+  it('keeps v1 TTS cache keys stable and versions regenerated audio keys cleanly', () => {
+    const v1 = makeTtsCacheKey('  Terrify ', 'word', 'Kore', 'gemini-3.8-flash-lite-tts');
+    expect(v1).toBe('v2:gemini-3.8-flash-lite-tts:word:Kore:terrify');
+    expect(makeTtsCacheKey('terrify', 'word', 'Kore', 'gemini-3.8-flash-lite-tts', 1)).toBe(v1);
+
+    const v2 = makeTtsCacheKey('terrify', 'word', 'Kore', 'gemini-3.8-flash-lite-tts', 2);
+    expect(v2).toBe('v2:gemini-3.8-flash-lite-tts:word:Kore:terrify:r2');
+    expect(v2).not.toBe(v1);
   });
 });
 

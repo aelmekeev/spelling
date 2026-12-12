@@ -41,13 +41,20 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
       setSpeaking(true);
       if (!isAutoPlay) setAudioNotice(null);
       try {
-        const res = await speakText({ text: word.word, kind: 'word', settings, slow, isAutoPlay });
+        const res = await speakText({
+          text: word.word,
+          kind: 'word',
+          settings,
+          slow,
+          isAutoPlay,
+          audioVersion: word.audioVersion,
+        });
         setAudioNotice(res.notice ?? null);
       } finally {
         setSpeaking(false);
       }
     },
-    [word.word, settings]
+    [word.word, word.audioVersion, settings]
   );
 
   const playSentence = useCallback(async () => {
@@ -55,12 +62,18 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
     setSpeaking(true);
     setAudioNotice(null);
     try {
-      const res = await speakText({ text: sentence, kind: 'sentence', settings, slow: false });
+      const res = await speakText({
+        text: sentence,
+        kind: 'sentence',
+        settings,
+        slow: false,
+        audioVersion: word.audioVersion,
+      });
       setAudioNotice(res.notice ?? null);
     } finally {
       setSpeaking(false);
     }
-  }, [sentence, settings]);
+  }, [sentence, word.audioVersion, settings]);
 
   useEffect(() => {
     setTyped('');

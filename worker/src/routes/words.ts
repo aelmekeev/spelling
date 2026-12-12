@@ -54,7 +54,17 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
   if (pathname === '/api/words' && request.method === 'GET') {
     if (session.role === 'admin') return jsonResponse({ words: [] }, 200, origin, allowedOrigins);
     const result = await env.DB.prepare(
-      'SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC LIMIT ?'
+      `SELECT
+         uw.*,
+         COALESCE(
+           (SELECT cw.audio_version FROM common_words cw WHERE cw.id = uw.common_word_id),
+           (SELECT MAX(cw2.audio_version) FROM common_words cw2 WHERE cw2.word_lower = LOWER(uw.word)),
+           1
+         ) AS audio_version
+       FROM user_words uw
+       WHERE uw.user_id = ?
+       ORDER BY uw.created_at DESC
+       LIMIT ?`
     )
       .bind(session.sub, LIMITS.maxWordsTotal)
       .all<UserWordRow>();
@@ -136,6 +146,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         progress,
         flagged: false,
         flaggedAt: undefined,
+        audioVersion: cw.audioVersion,
         createdAt: now,
         updatedAt: now,
       }));
@@ -214,6 +225,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         progress,
         flagged: false,
         flaggedAt: undefined,
+        audioVersion: cw.audioVersion,
         createdAt: now,
         updatedAt: now,
       });

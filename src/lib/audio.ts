@@ -1,6 +1,6 @@
 import type { AppSettings } from '../types/word.ts';
-import { fetchTtsAudio, isAiAvailable } from './storage/adapter.ts';
-import { idbGetAudio, idbPutAudio } from './storage/indexedDb.ts';
+import { fetchTtsAudio, isAiAvailable, regenerateRemoteTtsAudio } from './storage/adapter.ts';
+import { idbDeleteAudio, idbGetAudio, idbPutAudio } from './storage/indexedDb.ts';
 
 let sharedAudioCtx: AudioContext | null = null;
 let activeSourceNode: AudioBufferSourceNode | null = null;
@@ -104,13 +104,15 @@ export function stopSpeaking(): void {
   }
 }
 
-function makeCacheKey(
+export function makeTtsCacheKey(
   text: string,
   kind: 'word' | 'sentence',
   voice: string,
-  model: string
+  model: string,
+  audioVersion = 1
 ): string {
-  return `v2:${model}:${kind}:${voice}:${text.trim().toLowerCase()}`;
+  const base = `v2:${model}:${kind}:${voice}:${text.trim().toLowerCase()}`;
+  return audioVersion > 1 ? `${base}:r${audioVersion}` : base;
 }
 
 async function playWithWebAudio(
@@ -325,8 +327,9 @@ export async function speakText(options: {
   settings: AppSettings;
   slow?: boolean;
   isAutoPlay?: boolean;
+  audioVersion?: number;
 }): Promise<SpeakResult> {
-  const { text, kind, settings, slow = false, isAutoPlay = false } = options;
+  const { text, kind, settings, slow = false, isAutoPlay = false, audioVersion = 1 } = options;
   const cleanText = text.trim();
   if (!cleanText) return { source: 'browser' };
 
@@ -342,7 +345,13 @@ export async function speakText(options: {
   let fallbackNotice: string | undefined;
 
   if (useGemini) {
-    const cacheKey = makeCacheKey(cleanText, kind, settings.geminiVoice, settings.geminiTtsModel);
+    const cacheKey = makeTtsCacheKey(
+      cleanText,
+      kind,
+      settings.geminiVoice,
+      settings.geminiTtsModel,
+      audioVersion
+    );
     const cached = await idbGetAudio(cacheKey);
     if (gen !== playbackGen) return { source: 'gemini-cache' };
 
@@ -398,4 +407,65 @@ export async function speakText(options: {
       notice: fallbackNotice || 'Could not play audio on this device. Tap “Say word” to retry.',
     };
   }
+}
+
+/**
+ * Admin action: purges remote R2 cache (across all voices), generates a fresh Gemini TTS clip,
+ * increments `common_words.audio_version` so student devices automatically refresh local IndexedDB,
+ * updates Admin's local IndexedDB cache, and immediately plays the new clip for verification.
+ */
+export async function regenerateTtsAudio(options: {
+  text: string;
+  kind: 'word' | 'sentence';
+  settings: AppSettings;
+  commonWordId?: string;
+  currentAudioVersion?: number;
+}): Promise<{ audioVersion: number }> {
+  const { text, kind, settings, commonWordId, currentAudioVersion = 1 } = options;
+  const cleanText = text.trim();
+  if (!cleanText) throw new Error('Text to regenerate is empty.');
+
+  unlockAudio();
+  stopSpeaking();
+  const gen = playbackGen;
+
+  const { blob, audioVersion } = await regenerateRemoteTtsAudio(settings, {
+    text: cleanText,
+    kind,
+    voice: settings.geminiVoice,
+    commonWordId,
+  });
+
+  if (blob.size < 44) {
+    throw new Error('Received empty audio clip from server.');
+  }
+
+  // Purge stale local IndexedDB entries on Admin's device and store fresh clip under new version key
+  const oldKey = makeTtsCacheKey(
+    cleanText,
+    kind,
+    settings.geminiVoice,
+    settings.geminiTtsModel,
+    currentAudioVersion
+  );
+  const baseKey = makeTtsCacheKey(cleanText, kind, settings.geminiVoice, settings.geminiTtsModel, 1);
+  const nextKey = makeTtsCacheKey(
+    cleanText,
+    kind,
+    settings.geminiVoice,
+    settings.geminiTtsModel,
+    audioVersion
+  );
+  await Promise.all([idbDeleteAudio(oldKey), idbDeleteAudio(baseKey)]);
+  await idbPutAudio(nextKey, blob);
+
+  if (gen === playbackGen) {
+    try {
+      await playBlob(blob, settings.speechRate, gen);
+    } catch {
+      // Playback failure should not hide that regeneration succeeded
+    }
+  }
+
+  return { audioVersion };
 }

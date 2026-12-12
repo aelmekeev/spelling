@@ -43,6 +43,7 @@ export function rowToUserWord(row: UserWordRow) {
     progress: safeParse(row.progress_json, defaultWordProgress(row.created_at)),
     flagged: Boolean(row.flagged),
     flaggedAt: row.flagged_at || undefined,
+    audioVersion: Math.max(1, Number(row.audio_version ?? 1)),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -69,6 +70,7 @@ export function rowToCommonWord(row: CommonWordRow) {
     flagReason: row.flag_reason || '',
     flaggedBy: row.flagged_by || '',
     flaggedAt: row.flagged_at || undefined,
+    audioVersion: Math.max(1, Number(row.audio_version ?? 1)),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

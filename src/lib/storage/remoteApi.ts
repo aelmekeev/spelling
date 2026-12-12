@@ -431,3 +431,22 @@ export async function remoteTts(
   );
   return await res.blob();
 }
+
+export async function remoteRegenerateTts(
+  config: RemoteClientConfig,
+  params: { text: string; kind: 'word' | 'sentence'; voice: GeminiVoice; commonWordId?: string }
+): Promise<{ blob: Blob; audioVersion: number }> {
+  const res = await remoteFetch(
+    config,
+    '/api/ai/tts/regenerate',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+    20000
+  );
+  const rawVer = Number(res.headers.get('X-Audio-Version') ?? '2');
+  const audioVersion = Number.isInteger(rawVer) && rawVer >= 1 ? rawVer : 2;
+  const blob = await res.blob();
+  return { blob, audioVersion };
+}

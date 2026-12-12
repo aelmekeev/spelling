@@ -46,6 +46,7 @@ export interface WordEntry {
   progress: WordProgressInput;
   flagged?: boolean;
   flaggedAt?: string;
+  audioVersion?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -69,6 +70,7 @@ export interface CommonWordEntry {
   flagReason: string;
   flaggedBy: string;
   flaggedAt?: string;
+  audioVersion?: number;
   createdAt: string;
   updatedAt: string;
 }

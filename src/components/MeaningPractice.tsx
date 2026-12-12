@@ -50,12 +50,17 @@ export function MeaningPractice({
     setSpeaking(true);
     setAudioNotice(null);
     try {
-      const res = await speakText({ text: word.word, kind: 'word', settings });
+      const res = await speakText({
+        text: word.word,
+        kind: 'word',
+        settings,
+        audioVersion: word.audioVersion,
+      });
       setAudioNotice(res.notice ?? null);
     } finally {
       setSpeaking(false);
     }
-  }, [word.word, settings]);
+  }, [word.word, word.audioVersion, settings]);
 
   const handlePlaySentence = useCallback(async () => {
     if (!sentence) return;
@@ -64,12 +69,17 @@ export function MeaningPractice({
     setSpeaking(true);
     setAudioNotice(null);
     try {
-      const res = await speakText({ text: sentence, kind: 'sentence', settings });
+      const res = await speakText({
+        text: sentence,
+        kind: 'sentence',
+        settings,
+        audioVersion: word.audioVersion,
+      });
       setAudioNotice(res.notice ?? null);
     } finally {
       setSpeaking(false);
     }
-  }, [sentence, settings]);
+  }, [sentence, word.audioVersion, settings]);
 
   const selectedOption = options.find((o) => o.id === selectedId) ?? null;
   const correctOption = options.find((o) => o.isCorrect) ?? null;

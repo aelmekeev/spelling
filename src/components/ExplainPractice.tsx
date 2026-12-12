@@ -175,7 +175,12 @@ export function ExplainPractice({
               setSpeaking(true);
               setAudioNotice(null);
               try {
-                const res = await speakText({ text: word.word, kind: 'word', settings });
+                const res = await speakText({
+                  text: word.word,
+                  kind: 'word',
+                  settings,
+                  audioVersion: word.audioVersion,
+                });
                 setAudioNotice(res.notice ?? null);
               } finally {
                 setSpeaking(false);
@@ -197,6 +202,7 @@ export function ExplainPractice({
                     text: word.exampleSentences[0],
                     kind: 'sentence',
                     settings,
+                    audioVersion: word.audioVersion,
                   });
                   setAudioNotice(res.notice ?? null);
                 } finally {

@@ -155,6 +155,7 @@ Reused identically for both a student's own **Stats** tab and Admin's **View sta
 - **Common Words tab**:
   - Quick add, single **+ Add common word**, and **Bulk add words** (paste newline/comma list + tag; enriches sequentially with up to 2 automatic retries on transient errors, skips retries on `422` invalid/typo words, merges tag onto existing common words, shows copyable failure list).
   - Filter by search, **All / Flagged**, and tag.
+  - **Regenerate audio** (on each Common Word card and inside **Review & fix** for both the word and its example sentences): purges cached audio in Cloudflare R2 across all voices, generates a fresh Gemini TTS clip, plays it immediately for verification, and increments `audio_version` so every student device automatically refreshes its local IndexedDB copy.
   - Saving edits resolves any user flag and marks the word **Admin curated** (prioritised over user-contributed entries on lookup).
 
 ---

@@ -6,6 +6,7 @@ import {
   type PartOfSpeech,
   type ValidatedWordInput,
 } from '../../shared/validation.ts';
+import { regenerateTtsAudio, speakText } from '../lib/audio.ts';
 import {
   enrichWordWithAi,
   flagCommonWord,
@@ -26,6 +27,7 @@ interface WordEditorDialogProps {
     input: ValidatedWordInput & { commonWordId?: string },
     existing?: WordEntry
   ) => Promise<void>;
+  onAudioRegenerated?: (commonWordId: string, audioVersion: number) => void;
 }
 
 export function WordEditorDialog({
@@ -36,6 +38,7 @@ export function WordEditorDialog({
   settings,
   onClose,
   onSave,
+  onAudioRegenerated,
 }: WordEditorDialogProps) {
   const [word, setWord] = useState('');
   const [contextNote, setContextNote] = useState('');
@@ -56,6 +59,8 @@ export function WordEditorDialog({
   const [flagBusy, setFlagBusy] = useState(false);
 
   const [aiBusy, setAiBusy] = useState(false);
+  const [audioBusy, setAudioBusy] = useState<'word' | 'sentence' | null>(null);
+  const [audioStatus, setAudioStatus] = useState<string | null>(null);
   const [lookupBusy, setLookupBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,6 +89,7 @@ export function WordEditorDialog({
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setAudioStatus(null);
     setContextNote('');
     setShowFlagBox(false);
     setFlagReason('');
@@ -168,6 +174,46 @@ export function WordEditorDialog({
       setError(err instanceof Error ? err.message : 'Auto-fill failed.');
     } finally {
       setAiBusy(false);
+    }
+  };
+
+  const handleRegenerateAudio = async (kind: 'word' | 'sentence') => {
+    if (!editingWord) return;
+    setError(null);
+    setAudioStatus(null);
+    const sentences = sentencesText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const targets = kind === 'word' ? [word.trim()].filter(Boolean) : sentences;
+    if (targets.length === 0) {
+      setError(kind === 'word' ? 'Enter a word first.' : 'No example sentences to regenerate.');
+      return;
+    }
+
+    setAudioBusy(kind);
+    try {
+      let latestVersion = editingWord.audioVersion ?? 1;
+      for (const text of targets) {
+        const res = await regenerateTtsAudio({
+          text,
+          kind,
+          settings,
+          commonWordId: editingWord.id,
+          currentAudioVersion: latestVersion,
+        });
+        latestVersion = res.audioVersion;
+      }
+      onAudioRegenerated?.(editingWord.id, latestVersion);
+      setAudioStatus(
+        kind === 'word'
+          ? `Regenerated word audio (v${latestVersion}) and purged cached clips.`
+          : `Regenerated ${targets.length} sentence clip${targets.length === 1 ? '' : 's'} (v${latestVersion}) and purged cached clips.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not regenerate audio.');
+    } finally {
+      setAudioBusy(null);
     }
   };
 
@@ -414,14 +460,49 @@ export function WordEditorDialog({
           </button>
         ) : null}
         {commonMode && editingWord && aiReady ? (
-          <button
-            type="button"
-            className="btn btn-soft"
-            disabled={aiBusy || !word.trim()}
-            onClick={() => void handleLookupOrAutoFill(true)}
-          >
-            {aiBusy ? 'Regenerating…' : 'Regenerate with Gemini'}
-          </button>
+          <>
+            <button
+              type="button"
+              className="btn btn-soft"
+              disabled={aiBusy || audioBusy !== null || !word.trim()}
+              onClick={() => void handleLookupOrAutoFill(true)}
+            >
+              {aiBusy ? 'Regenerating…' : 'Regenerate with Gemini'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={audioBusy !== null || !word.trim()}
+              onClick={() =>
+                void speakText({
+                  text: word.trim(),
+                  kind: 'word',
+                  settings,
+                  audioVersion: editingWord.audioVersion,
+                })
+              }
+            >
+              Play word
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={aiBusy || audioBusy !== null || !word.trim()}
+              onClick={() => void handleRegenerateAudio('word')}
+            >
+              {audioBusy === 'word' ? 'Regenerating audio…' : 'Regenerate word audio'}
+            </button>
+            {sentencesText.trim() ? (
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={aiBusy || audioBusy !== null}
+                onClick={() => void handleRegenerateAudio('sentence')}
+              >
+                {audioBusy === 'sentence' ? 'Regenerating…' : 'Regenerate sentence audio'}
+              </button>
+            ) : null}
+          </>
         ) : null}
         {!aiReady ? (
           <span className="field-hint">
@@ -429,6 +510,12 @@ export function WordEditorDialog({
           </span>
         ) : null}
       </div>
+
+      {audioStatus ? (
+        <div className="inline-banner inline-banner-info" role="status">
+          {audioStatus}
+        </div>
+      ) : null}
 
       <div className="form-grid-2">
         <div className="field-group">

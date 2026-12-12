@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS common_words (
   flag_reason TEXT NOT NULL DEFAULT '',
   flagged_by TEXT NOT NULL DEFAULT '',
   flagged_at TEXT,
+  audio_version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

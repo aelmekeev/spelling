@@ -107,6 +107,20 @@ export async function idbPutAudio(key: string, blob: Blob): Promise<void> {
   }
 }
 
+export async function idbDeleteAudio(key: string): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(AUDIO_STORE, 'readwrite');
+      tx.objectStore(AUDIO_STORE).delete(key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Best-effort delete
+  }
+}
+
 export async function idbClearAudioCache(): Promise<void> {
   try {
     const db = await openDb();

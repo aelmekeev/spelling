@@ -56,6 +56,7 @@ export interface UserWordRow {
   progress_json: string;
   flagged?: number;
   flagged_at?: string | null;
+  audio_version?: number;
   created_at: string;
   updated_at: string;
 }
@@ -80,6 +81,7 @@ export interface CommonWordRow {
   flag_reason: string;
   flagged_by: string;
   flagged_at: string | null;
+  audio_version?: number;
   created_at: string;
   updated_at: string;
 }

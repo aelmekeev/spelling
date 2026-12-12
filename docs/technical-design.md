@@ -111,7 +111,7 @@ Defined in [`worker/schema.sql`](../worker/schema.sql):
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
 | `users` | Registered student accounts (Admin is NOT stored here) | `id` (PK), `username`, `username_lower` (UNIQUE), `pin_salt`, `pin_hash`, `token_version`, `created_at`, `last_login_at`. Index on `created_at DESC`. |
-| `common_words` | Shared dictionary curated by Admin & contributed by students | `id` (PK), `word`, `word_lower`, `part_of_speech`, `syllables`, `definition`, `definitions_json`, `example_sentences_json`, `distractors_json`, `synonyms_json`, `antonyms_json`, `spelling_tip`, `tags_json`, `curated_by_admin`, `created_by`, `flagged`, `flag_reason`, `flagged_by`, `flagged_at`, timestamps. Index: `(word_lower, curated_by_admin DESC, flagged ASC, updated_at DESC)`. |
+| `common_words` | Shared dictionary curated by Admin & contributed by students | `id` (PK), `word`, `word_lower`, `part_of_speech`, `syllables`, `definition`, `definitions_json`, `example_sentences_json`, `distractors_json`, `synonyms_json`, `antonyms_json`, `spelling_tip`, `tags_json`, `curated_by_admin`, `created_by`, `flagged`, `flag_reason`, `flagged_by`, `flagged_at`, `audio_version`, timestamps. Index: `(word_lower, curated_by_admin DESC, flagged ASC, updated_at DESC)`. |
 | `user_words` | Per-user personal word cards & Leitner progress | `id` (PK), `user_id` (FK → `users` CASCADE), `common_word_id`, word fields + `definitions_json`, `tags_json`, `progress_json`, `flagged`, `flagged_at`, timestamps. Index: `(user_id, created_at DESC)`. |
 | `practice_events` | Append-only history of completed practice cards | `id` (PK), `user_id` (FK → `users` CASCADE), `user_word_id`, `word`, `mode`, `outcome`, `created_at`. Index: `(user_id, created_at DESC)`. |
 | `auth_attempts` | Persistent login brute-force counters (15-min window) | `bucket_key` (PK), `failures`, `window_start`. |
@@ -200,6 +200,7 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 | `GET /api/ai/usage` | Auth | Returns today's & this month's request/token/cost totals alongside active limits. |
 | `POST /api/ai/enrich` | Auth | Generates structured UK 11+ word card JSON via `gemini-3.5-flash-lite`; returns `422` for gibberish/typos. |
 | `POST /api/ai/tts` | Auth | Serves cached British English WAV audio from R2 or synthesises via `gemini-3.8-flash-lite-tts`, wrapping PCM16 in a 44-byte WAV header. |
+| `POST /api/ai/tts/regenerate` | Admin | Purges cached R2 audio across all voices for the text, generates a fresh WAV clip via Gemini TTS, increments `common_words.audio_version`, and returns the fresh audio with `X-Audio-Version`. |
 | `POST /api/ai/explain` | Auth | Sends base64 audio (max 2.5 MB decoded, MIME allowlisted) to `gemini-3.5-flash-lite` for grading. |
 
 ---
@@ -213,7 +214,7 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 - All returned strings pass through `sanitizePlainText` (strips control chars and `<`/`>`, collapses whitespace, caps length).
 
 ### Multi-Tier Audio Caching & iPadOS Playback (`src/lib/audio.ts`)
-1. **Tier 1 (Device IndexedDB)**: Keyed by `v2:${model}:${kind}:${voice}:${text.toLowerCase()}`. Instant replay with zero network calls.
+1. **Tier 1 (Device IndexedDB)**: Keyed by `v2:${model}:${kind}:${voice}:${text.toLowerCase()}` (with `:r${audioVersion}` appended when `audioVersion > 1`). Instant replay with zero network calls, and automatic cache busting across all student devices whenever Admin regenerates audio for a word.
 2. **Tier 2 (Cloudflare R2)**: `tts/<sha256>.wav` in `AUDIO_CACHE`. Cache hits return immediately and do **not** consume Gemini quota.
 3. **Tier 3 (Gemini TTS)**: `gemini-3.8-flash-lite-tts` with verbatim transcript in `contents` and `speechConfig.languageCode: 'en-GB'`. Raw PCM16 (`audio/L16`) is wrapped into WAV via `shared/wav.ts`.
 4. **Tier 4 (Fallback)**: Browser `speechSynthesis` (`en-GB` voice preference list) with a non-blocking `audioNotice` banner on timeout/quota/offline errors.

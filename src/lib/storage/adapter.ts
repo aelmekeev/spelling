@@ -28,6 +28,7 @@ import {
   remoteGetStats,
   remoteListWords,
   remoteLookupCommonWord,
+  remoteRegenerateTts,
   remoteSaveWord,
   remoteTts,
   remoteUnflagUserWord,
@@ -331,6 +332,17 @@ export async function fetchTtsAudio(
     return remoteTts({ serverUrl: settings.serverUrl }, params);
   }
   return directGeminiTts(settings.geminiApiKey, settings.geminiTtsModel, params);
+}
+
+export async function regenerateRemoteTtsAudio(
+  settings: AppSettings,
+  params: { text: string; kind: 'word' | 'sentence'; voice: GeminiVoice; commonWordId?: string }
+): Promise<{ blob: Blob; audioVersion: number }> {
+  if (settings.backendMode !== 'remote-server') {
+    const blob = await directGeminiTts(settings.geminiApiKey, settings.geminiTtsModel, params);
+    return { blob, audioVersion: 2 };
+  }
+  return remoteRegenerateTts({ serverUrl: settings.serverUrl }, params);
 }
 
 export function isAiAvailable(settings: AppSettings): boolean {

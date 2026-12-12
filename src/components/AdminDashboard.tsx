@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { validateFiveDigitPin } from '../../shared/auth.ts';
 import { validateWordText, type ValidatedWordInput } from '../../shared/validation.ts';
-import { speakText } from '../lib/audio.ts';
+import { regenerateTtsAudio, speakText } from '../lib/audio.ts';
 import { enrichWordWithAi, isAiAvailable } from '../lib/storage/adapter.ts';
 import {
   remoteAdminDeleteUser,
@@ -65,6 +65,7 @@ export function AdminDashboard({
   const [bulkOpen, setBulkOpen] = useState(false);
   const [editingCommon, setEditingCommon] = useState<CommonWordEntry | null>(null);
   const [deleteCommonTarget, setDeleteCommonTarget] = useState<CommonWordEntry | null>(null);
+  const [regenAudioId, setRegenAudioId] = useState<string | null>(null);
 
   const serverCfg = useMemo(() => ({ serverUrl: settings.serverUrl }), [settings.serverUrl]);
   const aiReady = isAiAvailable(settings);
@@ -235,6 +236,30 @@ export function AdminDashboard({
         ? `Saved "${saved.word}" and marked as Admin curated.`
         : `Added "${saved.word}" to the common word database.`
     );
+  };
+
+  const handleRegenerateWordAudio = async (w: CommonWordEntry) => {
+    setError(null);
+    setRegenAudioId(w.id);
+    try {
+      const { audioVersion } = await regenerateTtsAudio({
+        text: w.word,
+        kind: 'word',
+        settings,
+        commonWordId: w.id,
+        currentAudioVersion: w.audioVersion,
+      });
+      setCommonWords((prev) =>
+        prev.map((item) => (item.id === w.id ? { ...item, audioVersion } : item))
+      );
+      setStatusMsg(
+        `Regenerated audio for "${w.word}" (v${audioVersion}) — purged Cloudflare R2 & queued refresh on student devices.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not regenerate audio.');
+    } finally {
+      setRegenAudioId(null);
+    }
   };
 
   if (viewingUser) {
@@ -559,9 +584,25 @@ export function AdminDashboard({
                     <button
                       type="button"
                       className="btn btn-sm"
-                      onClick={() => void speakText({ text: w.word, kind: 'word', settings })}
+                      onClick={() =>
+                        void speakText({
+                          text: w.word,
+                          kind: 'word',
+                          settings,
+                          audioVersion: w.audioVersion,
+                        })
+                      }
                     >
                       Say
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={regenAudioId !== null}
+                      onClick={() => void handleRegenerateWordAudio(w)}
+                      title="Purge cached audio in Cloudflare R2 & student devices and generate fresh pronunciation"
+                    >
+                      {regenAudioId === w.id ? 'Regenerating…' : 'Regen audio'}
                     </button>
                     <button
                       type="button"
@@ -612,6 +653,14 @@ export function AdminDashboard({
         }}
         onSave={async (input) => {
           await handleSaveCommon(input, editingCommon?.id);
+        }}
+        onAudioRegenerated={(commonWordId, audioVersion) => {
+          setCommonWords((prev) =>
+            prev.map((item) => (item.id === commonWordId ? { ...item, audioVersion } : item))
+          );
+          setEditingCommon((prev) =>
+            prev && prev.id === commonWordId ? { ...prev, audioVersion } : prev
+          );
         }}
       />
 
