@@ -22,10 +22,7 @@ All High, Medium, and data-integrity items have been addressed. Remaining low-pr
 
 ## 2. Operational & UX Notes
 
-### 2.1 Unbounded Audio Caches (Low)
-- Neither browser `IndexedDB` (`audio_cache`) nor Cloudflare R2 (`AUDIO_CACHE`) has an eviction policy. Adding an R2 lifecycle rule (e.g. expire objects after 365 days) keeps storage bounded automatically.
-
-### 2.2 Logged-In Student Settings Visibility & Minor Hook Nit (Low)
+### 2.1 Logged-In Student Settings Visibility & Minor Hook Nit (Low)
 - `SettingsDialog.tsx` hides **Voice reader** and **Clear cached audio** for logged-in students (alongside Worker URL settings). Moving those preferences into the Look & Practice card would let students toggle offline device voice or clear local cache without exposing connection settings.
 - `ExplainPractice.tsx:82`: `useCallback` dependency array lists `[settings, word.word, word.definition]` instead of `[settings, word]`.
 
@@ -33,4 +30,4 @@ All High, Medium, and data-integrity items have been addressed. Remaining low-pr
 
 ## 3. Prioritised Action Plan
 
-- Add audio cache eviction and expose voice/cache controls to logged-in students.
+- Expose voice/cache controls to logged-in students and tidy the `ExplainPractice` hook dependency array.

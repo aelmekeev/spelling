@@ -83,9 +83,10 @@ Provides automatic HTTPS (required by iPad Safari for the microphone in *Explain
 
 3. **Enable R2 & create the shared TTS audio cache bucket** *(10 GB/month free, $0 egress)*:
    - First time only: enable **R2 Object Storage** in the [Cloudflare Dashboard](https://dash.cloudflare.com/).
-   - Create the bucket:
+   - Create the bucket (and optionally add a 365-day expiration rule to keep storage bounded):
      ```bash
      npx wrangler r2 bucket create wordbook-11plus-audio
+     npx wrangler r2 bucket lifecycle add wordbook-11plus-audio expire-old-tts --expire-days 365 --prefix tts/
      ```
    - *(Optional)* If you prefer not to enable R2 yet, comment out the `[[r2_buckets]]` block in [`worker/wrangler.toml`](./worker/wrangler.toml) — each device still caches audio in its own IndexedDB.
 

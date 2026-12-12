@@ -5,10 +5,48 @@ const DB_VERSION = 1;
 const WORDS_STORE = 'words';
 const AUDIO_STORE = 'audio_cache';
 
+export const AUDIO_CACHE_MAX_ENTRIES = 500;
+export const AUDIO_CACHE_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000; // 180 days
+
 interface AudioCacheRow {
   key: string;
   blob: Blob;
   createdAt: number;
+}
+
+/**
+ * Computes which IndexedDB audio cache keys should be evicted to enforce both
+ * max age (TTL) and max entry count (oldest-first).
+ */
+export function selectAudioKeysToEvict(
+  entries: Array<{ key: string; createdAt: number }>,
+  options: { maxEntries?: number; maxAgeMs?: number; nowMs?: number } = {}
+): string[] {
+  const maxEntries = Math.max(1, options.maxEntries ?? AUDIO_CACHE_MAX_ENTRIES);
+  const maxAgeMs = Math.max(1, options.maxAgeMs ?? AUDIO_CACHE_MAX_AGE_MS);
+  const nowMs = options.nowMs ?? Date.now();
+  const cutoff = nowMs - maxAgeMs;
+
+  const toEvict: string[] = [];
+  const retained: Array<{ key: string; createdAt: number }> = [];
+
+  for (const entry of entries) {
+    if (!Number.isFinite(entry.createdAt) || entry.createdAt < cutoff) {
+      toEvict.push(entry.key);
+    } else {
+      retained.push(entry);
+    }
+  }
+
+  if (retained.length > maxEntries) {
+    retained.sort((a, b) => a.createdAt - b.createdAt);
+    const excess = retained.length - maxEntries;
+    for (let i = 0; i < excess; i++) {
+      toEvict.push(retained[i].key);
+    }
+  }
+
+  return toEvict;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -83,7 +121,15 @@ export async function idbGetAudio(key: string): Promise<Blob | null> {
       const req = tx.objectStore(AUDIO_STORE).get(key);
       req.onsuccess = () => {
         const row = req.result as AudioCacheRow | undefined;
-        resolve(row ? row.blob : null);
+        if (!row) {
+          resolve(null);
+          return;
+        }
+        if (Date.now() - row.createdAt > AUDIO_CACHE_MAX_AGE_MS) {
+          resolve(null);
+          return;
+        }
+        resolve(row.blob);
       };
       req.onerror = () => reject(req.error);
     });
@@ -97,8 +143,31 @@ export async function idbPutAudio(key: string, blob: Blob): Promise<void> {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(AUDIO_STORE, 'readwrite');
-      const row: AudioCacheRow = { key, blob, createdAt: Date.now() };
-      tx.objectStore(AUDIO_STORE).put(row);
+      const store = tx.objectStore(AUDIO_STORE);
+      const nowMs = Date.now();
+      const row: AudioCacheRow = { key, blob, createdAt: nowMs };
+      store.put(row);
+
+      const countReq = store.count();
+      countReq.onsuccess = () => {
+        if (countReq.result <= AUDIO_CACHE_MAX_ENTRIES) return;
+        const meta: Array<{ key: string; createdAt: number }> = [];
+        const cursorReq = store.openCursor();
+        cursorReq.onsuccess = () => {
+          const cursor = cursorReq.result;
+          if (cursor) {
+            const val = cursor.value as AudioCacheRow;
+            meta.push({ key: val.key, createdAt: val.createdAt });
+            cursor.continue();
+          } else {
+            const evictKeys = selectAudioKeysToEvict(meta, { nowMs });
+            for (const evictKey of evictKeys) {
+              store.delete(evictKey);
+            }
+          }
+        };
+      };
+
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
