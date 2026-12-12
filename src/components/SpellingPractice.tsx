@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { speakText, stopSpeaking } from '../lib/audio.ts';
-import { diffSpelling, isSpellingExactMatch, maskWordInSentence } from '../lib/diff.ts';
+import { diffSpelling, isSpellingExactMatch, maskWordInSentence, stripDiacritics } from '../lib/diff.ts';
 import type { AppSettings, WordEntry } from '../types/word.ts';
 import { CustomKeyboard } from './CustomKeyboard.tsx';
 
@@ -196,7 +196,7 @@ export function SpellingPractice({ word, settings, onComplete }: SpellingPractic
                 onClick={() => {
                   setShowFirstLetter(true);
                   setUsedHint(true);
-                  if (!typed) setTyped(word.word[0]?.toLowerCase() ?? '');
+                  if (!typed) setTyped(stripDiacritics(word.word[0] ?? '').toLowerCase());
                 }}
               >
                 First letter

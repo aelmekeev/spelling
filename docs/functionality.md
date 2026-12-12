@@ -54,7 +54,7 @@
 ## 4. Practice Modes
 
 ### 4.1 Spelling Mode (`SpellingPractice.tsx` + `CustomKeyboard.tsx`)
-- **Anti-hint design**: Uses a non-editable letter tile display + a custom on-screen keyboard (QWERTY or ABC, plus hardware keyboard support) so iPadOS/iOS never opens QuickType predictions, autocorrect, or red spellcheck underlines.
+- **Anti-hint design**: Uses a non-editable letter tile display + a custom on-screen keyboard (QWERTY or ABC, plus hardware keyboard support) so iPadOS/iOS never opens QuickType predictions, autocorrect, or red spellcheck underlines. Diacritics on UK loanwords (e.g. `crèche`, `café`, `naïve`, `façade`) are normalised during matching and diffing so plain A–Z letters (`creche`, `cafe`) are accepted without leaking accented-key hints.
 - **Bottom-anchored keyboard**: Docked with `position: fixed; bottom: 0` (respecting iOS safe-area insets) so wrapping long words, opening hints, or showing diff feedback never causes keys to jump.
 - **Audio controls**: **Say word**, **Slowly** (0.76× playback rate), and **Hear in a sentence** (when example sentences exist).
 - **Optional hints** (marks a correct answer as `hinted` instead of `correct`):

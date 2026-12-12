@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { validateWordPayload, validateWordText } from '../../shared/validation.ts';
 import { speakText } from '../lib/audio.ts';
+import { stripDiacritics } from '../lib/diff.ts';
 import { getTrackMasteryLabel, type MasteryLabel } from '../lib/spacedRepetition.ts';
 import { enrichWordWithAi, isAiAvailable, lookupCommonWord } from '../lib/storage/adapter.ts';
 import type { AppSettings, CommonWordEntry, WordEntry } from '../types/word.ts';
@@ -71,7 +72,7 @@ export function WordLibrary({
   }, [words]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = stripDiacritics(search.trim()).toLowerCase();
     return words.filter((w) => {
       if (flaggedOnly && !w.flagged) {
         return false;
@@ -88,10 +89,10 @@ export function WordLibrary({
       }
       if (!q) return true;
       return (
-        w.word.toLowerCase().includes(q) ||
-        w.definition.toLowerCase().includes(q) ||
-        (w.definitions ?? []).some((d) => d.toLowerCase().includes(q)) ||
-        w.tags.some((t) => t.toLowerCase().includes(q))
+        stripDiacritics(w.word).toLowerCase().includes(q) ||
+        stripDiacritics(w.definition).toLowerCase().includes(q) ||
+        (w.definitions ?? []).some((d) => stripDiacritics(d).toLowerCase().includes(q)) ||
+        w.tags.some((t) => stripDiacritics(t).toLowerCase().includes(q))
       );
     });
   }, [words, search, tagFilter, progressFilter, flaggedOnly]);
