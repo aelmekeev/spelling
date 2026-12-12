@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { validateWordPayload, validateWordText } from '../../shared/validation.ts';
-import { speakText } from '../lib/audio.ts';
+import { prewarmWordListAudio, speakText, type PrewarmProgress } from '../lib/audio.ts';
 import { stripDiacritics } from '../lib/diff.ts';
 import { getTrackMasteryLabel, type MasteryLabel } from '../lib/spacedRepetition.ts';
 import { enrichWordWithAi, isAiAvailable, lookupCommonWord } from '../lib/storage/adapter.ts';
@@ -58,9 +58,18 @@ export function WordLibrary({
   const [deleteTarget, setDeleteTarget] = useState<WordEntry | null>(null);
   const [addByTagOpen, setAddByTagOpen] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [audioWarming, setAudioWarming] = useState<PrewarmProgress | null>(null);
+  const audioWarmAbortRef = useRef<AbortController | null>(null);
   const listTopRef = useRef<HTMLDivElement | null>(null);
 
   const aiReady = isAiAvailable(settings);
+  const canPrewarmAudio = settings.ttsProvider === 'gemini-with-fallback' && aiReady;
+
+  useEffect(() => {
+    return () => {
+      audioWarmAbortRef.current?.abort();
+    };
+  }, []);
   const flaggedCount = useMemo(() => words.filter((w) => w.flagged).length, [words]);
 
   const allTags = useMemo(() => {
@@ -170,6 +179,58 @@ export function WordLibrary({
     }
   };
 
+  const handleDownloadAudio = async () => {
+    if (audioWarming) {
+      audioWarmAbortRef.current?.abort();
+      return;
+    }
+    if (!canPrewarmAudio || filtered.length === 0) return;
+
+    const controller = new AbortController();
+    audioWarmAbortRef.current = controller;
+    setStatusMessage(null);
+    setAudioWarming({
+      completed: 0,
+      total: filtered.length,
+      downloaded: 0,
+      alreadyCached: 0,
+      failed: 0,
+    });
+
+    try {
+      const result = await prewarmWordListAudio(
+        filtered.map((w) => ({ word: w.word, audioVersion: w.audioVersion })),
+        settings,
+        {
+          signal: controller.signal,
+          onProgress: (p) => setAudioWarming(p),
+        }
+      );
+
+      const parts: string[] = [];
+      if (result.downloaded > 0) {
+        parts.push(`${result.downloaded} downloaded`);
+      }
+      if (result.alreadyCached > 0) {
+        parts.push(`${result.alreadyCached} already cached`);
+      }
+      if (result.failed > 0 && !result.stoppedReason) {
+        parts.push(`${result.failed} skipped`);
+      }
+      const summary = parts.length > 0 ? parts.join(', ') : 'no new clips needed';
+      if (result.stoppedReason === 'cancelled') {
+        setStatusMessage(`Audio download cancelled (${summary}).`);
+      } else if (result.stoppedReason) {
+        setStatusMessage(`Audio download paused (${summary}): ${result.stoppedReason}`);
+      } else {
+        setStatusMessage(`Word audio ready on this device (${summary}).`);
+      }
+    } finally {
+      audioWarmAbortRef.current = null;
+      setAudioWarming(null);
+    }
+  };
+
   const handleExport = () => {
     const payload = JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), words }, null, 2);
     const blob = new Blob([payload], { type: 'application/json' });
@@ -212,6 +273,23 @@ export function WordLibrary({
           ) : null}
         </div>
         <div className="toolbar-group">
+          {canPrewarmAudio ? (
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void handleDownloadAudio()}
+              disabled={!audioWarming && filtered.length === 0}
+              title={
+                audioWarming
+                  ? 'Cancel word audio download'
+                  : `Pre-download word audio for ${filtered.length} matching word${filtered.length === 1 ? '' : 's'} on this device`
+              }
+            >
+              {audioWarming
+                ? `Cancel audio (${audioWarming.completed}/${audioWarming.total})`
+                : 'Download audio'}
+            </button>
+          ) : null}
           <button type="button" className="btn btn-sm" onClick={handleExport} disabled={words.length === 0}>
             Export
           </button>

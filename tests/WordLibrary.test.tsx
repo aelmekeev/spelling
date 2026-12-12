@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultWordProgress } from '../shared/validation.ts';
 import { WordLibrary } from '../src/components/WordLibrary.tsx';
+import * as audioLib from '../src/lib/audio.ts';
 import { DEFAULT_SETTINGS, type WordEntry } from '../src/types/word.ts';
 
 function makeWord(index: number, overrides: Partial<WordEntry> = {}): WordEntry {
@@ -147,5 +148,36 @@ describe('WordLibrary component', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear flag on terrify' }));
     expect(onUnflagWord).toHaveBeenCalledTimes(1);
     expect(onUnflagWord).toHaveBeenCalledWith(words[0]);
+  });
+
+  it('pre-warms word-only audio for the currently filtered list when Download audio is clicked', async () => {
+    const prewarmSpy = vi.spyOn(audioLib, 'prewarmWordListAudio').mockResolvedValue({
+      completed: 1,
+      total: 1,
+      downloaded: 1,
+      alreadyCached: 0,
+      failed: 0,
+    });
+
+    const words = [
+      makeWord(1, { word: 'benevolent', tags: ['Pack A'], audioVersion: 2 }),
+      makeWord(2, { word: 'resilient', tags: ['Pack B'] }),
+    ];
+
+    renderLibrary(words);
+
+    // Filter to Pack A so Download audio targets only Pack A words
+    fireEvent.change(screen.getByLabelText('Filter by tag'), { target: { value: 'Pack A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Download audio' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Word audio ready on this device (1 downloaded).')).toBeTruthy();
+    });
+
+    expect(prewarmSpy).toHaveBeenCalledWith(
+      [{ word: 'benevolent', audioVersion: 2 }],
+      expect.objectContaining({ ttsProvider: 'gemini-with-fallback' }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
   });
 });

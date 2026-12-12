@@ -9,6 +9,7 @@ let activeObjectUrl: string | null = null;
 let activeResolve: (() => void) | null = null;
 let activeTimeoutId: number | null = null;
 let playbackGen = 0;
+const inflightAudioFetches = new Map<string, Promise<Blob>>();
 
 export interface SpeakResult {
   source: 'gemini-cache' | 'gemini-live' | 'browser' | 'blocked';
@@ -325,10 +326,168 @@ function summarizeTtsFailure(err: unknown): string {
   return 'Using device voice (cloud audio could not load).';
 }
 
+async function getCachedAudioBlob(
+  cleanText: string,
+  kind: 'word' | 'sentence',
+  settings: AppSettings,
+  audioVersion = 1
+): Promise<Blob | null> {
+  const cacheKey = makeTtsCacheKey(cleanText, kind, audioVersion);
+  let cached = await idbGetAudio(cacheKey);
+  if (!cached && audioVersion <= 1) {
+    // Seamless read-through migration from older v2 local clips
+    const legacyKey = makeLegacyV2CacheKey(
+      cleanText,
+      kind,
+      settings.geminiVoice,
+      settings.geminiTtsModel
+    );
+    cached = await idbGetAudio(legacyKey);
+    if (cached && cached.size >= 44) {
+      await idbPutAudio(cacheKey, cached);
+    }
+  }
+  return cached && cached.size >= 44 ? cached : null;
+}
+
+function fetchAndCacheAudioDeduplicated(
+  cleanText: string,
+  kind: 'word' | 'sentence',
+  settings: AppSettings,
+  audioVersion = 1
+): Promise<Blob> {
+  const cacheKey = makeTtsCacheKey(cleanText, kind, audioVersion);
+  const existing = inflightAudioFetches.get(cacheKey);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const blob = await fetchTtsAudio(settings, {
+      text: cleanText,
+      kind,
+      voice: settings.geminiVoice,
+    });
+    if (blob.size < 44) {
+      throw new Error('Empty audio response from server.');
+    }
+    await idbPutAudio(cacheKey, blob);
+    return blob;
+  })().finally(() => {
+    if (inflightAudioFetches.get(cacheKey) === task) {
+      inflightAudioFetches.delete(cacheKey);
+    }
+  });
+
+  inflightAudioFetches.set(cacheKey, task);
+  return task;
+}
+
+export interface PrewarmWordTarget {
+  word: string;
+  audioVersion?: number;
+}
+
+export interface PrewarmProgress {
+  completed: number;
+  total: number;
+  downloaded: number;
+  alreadyCached: number;
+  failed: number;
+  stoppedReason?: string;
+}
+
+/**
+ * Silently pre-warms word-only TTS audio into IndexedDB (never fetches sentences).
+ * Skips words already cached locally, shares in-flight requests with `speakText`,
+ * and stops early on cancellation or rate-limit/auth errors.
+ */
+export async function prewarmWordListAudio(
+  targets: PrewarmWordTarget[],
+  settings: AppSettings,
+  options: {
+    signal?: AbortSignal;
+    onProgress?: (progress: PrewarmProgress) => void;
+  } = {}
+): Promise<PrewarmProgress> {
+  const progress: PrewarmProgress = {
+    completed: 0,
+    total: 0,
+    downloaded: 0,
+    alreadyCached: 0,
+    failed: 0,
+  };
+
+  const useGemini = settings.ttsProvider === 'gemini-with-fallback' && isAiAvailable(settings);
+  if (!useGemini) return progress;
+
+  // Deduplicate targets by cache key so repeated words in a session only check once
+  const uniqueTargets: Array<{ text: string; audioVersion: number }> = [];
+  const seenKeys = new Set<string>();
+  for (const t of targets) {
+    const clean = t.word.trim();
+    if (!clean) continue;
+    const version = t.audioVersion ?? 1;
+    const key = makeTtsCacheKey(clean, 'word', version);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    uniqueTargets.push({ text: clean, audioVersion: version });
+  }
+
+  progress.total = uniqueTargets.length;
+  if (uniqueTargets.length === 0) return progress;
+
+  for (const target of uniqueTargets) {
+    if (options.signal?.aborted) {
+      progress.stoppedReason = 'cancelled';
+      break;
+    }
+
+    const cached = await getCachedAudioBlob(target.text, 'word', settings, target.audioVersion);
+    if (cached) {
+      progress.alreadyCached += 1;
+      progress.completed += 1;
+      options.onProgress?.({ ...progress });
+      continue;
+    }
+
+    if (options.signal?.aborted) {
+      progress.stoppedReason = 'cancelled';
+      break;
+    }
+
+    try {
+      await fetchAndCacheAudioDeduplicated(target.text, 'word', settings, target.audioVersion);
+      progress.downloaded += 1;
+      progress.completed += 1;
+      options.onProgress?.({ ...progress });
+    } catch (err) {
+      progress.failed += 1;
+      const msg = err instanceof Error ? err.message : '';
+      const lower = msg.toLowerCase();
+      // Stop immediately on rate limit, quota/billing, or auth failures instead of hammering the Worker
+      if (
+        lower.includes('limit') ||
+        lower.includes('429') ||
+        lower.includes('402') ||
+        lower.includes('401') ||
+        lower.includes('403') ||
+        lower.includes('disabled')
+      ) {
+        progress.stoppedReason = msg || 'Audio limit reached.';
+        options.onProgress?.({ ...progress });
+        break;
+      }
+      progress.completed += 1;
+      options.onProgress?.({ ...progress });
+    }
+  }
+
+  return progress;
+}
+
 /**
  * Speaks a word or sentence aloud in British English:
  * 1. Synchronously unlocks shared AudioContext on tap so iPadOS Safari plays reliably after async fetch.
- * 2. Checks IndexedDB cache first; fetches & caches WAV via Gemini TTS on miss (with 12s timeout).
+ * 2. Checks IndexedDB cache first; shares any in-flight pre-warm fetch or fetches & caches WAV via Gemini TTS.
  * 3. Falls back cleanly to `en-GB` Web Speech API with a non-blocking notice on failure,
  *    and never leaves the UI stuck in a loading/speaking state.
  */
@@ -356,24 +515,10 @@ export async function speakText(options: {
   let fallbackNotice: string | undefined;
 
   if (useGemini) {
-    const cacheKey = makeTtsCacheKey(cleanText, kind, audioVersion);
-    let cached = await idbGetAudio(cacheKey);
-    if (!cached && audioVersion <= 1) {
-      // Seamless read-through migration from older v2 local clips
-      const legacyKey = makeLegacyV2CacheKey(
-        cleanText,
-        kind,
-        settings.geminiVoice,
-        settings.geminiTtsModel
-      );
-      cached = await idbGetAudio(legacyKey);
-      if (cached && cached.size >= 44) {
-        await idbPutAudio(cacheKey, cached);
-      }
-    }
+    const cached = await getCachedAudioBlob(cleanText, kind, settings, audioVersion);
     if (gen !== playbackGen) return { source: 'gemini-cache' };
 
-    if (cached && cached.size >= 44) {
+    if (cached) {
       try {
         await playBlob(cached, rate, gen);
         return { source: 'gemini-cache' };
@@ -385,16 +530,8 @@ export async function speakText(options: {
       }
     } else {
       try {
-        const blob = await fetchTtsAudio(settings, {
-          text: cleanText,
-          kind,
-          voice: settings.geminiVoice,
-        });
+        const blob = await fetchAndCacheAudioDeduplicated(cleanText, kind, settings, audioVersion);
         if (gen !== playbackGen) return { source: 'gemini-live' };
-        if (blob.size < 44) {
-          throw new Error('Empty audio response from server.');
-        }
-        await idbPutAudio(cacheKey, blob);
         await playBlob(blob, rate, gen);
         return { source: 'gemini-live' };
       } catch (err) {

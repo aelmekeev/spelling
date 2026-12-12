@@ -14,7 +14,7 @@ import { SpellingPractice } from './components/SpellingPractice.tsx';
 import { StatsView } from './components/StatsView.tsx';
 import { WordEditorDialog } from './components/WordEditorDialog.tsx';
 import { WordLibrary } from './components/WordLibrary.tsx';
-import { stopSpeaking } from './lib/audio.ts';
+import { prewarmWordListAudio, stopSpeaking } from './lib/audio.ts';
 import { buildPracticeSession, updateWordProgressForMode } from './lib/spacedRepetition.ts';
 import { createStarterWords } from './lib/starterWords.ts';
 import {
@@ -425,6 +425,26 @@ export function App() {
 
   const flaggedWordCount = words.reduce((acc, w) => acc + (w.flagged ? 1 : 0), 0);
   const currentCard = sessionCards[sessionIndex] ?? null;
+
+  // Silently pre-warm word-only audio for the next 2 upcoming session cards (never sentences)
+  useEffect(() => {
+    if (!inSession || sessionDone) return;
+    const upcoming = sessionCards
+      .slice(sessionIndex + 1, sessionIndex + 3)
+      .map((card) => ({ word: card.word.word, audioVersion: card.word.audioVersion }));
+    if (upcoming.length === 0) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void prewarmWordListAudio(upcoming, settings, { signal: controller.signal });
+    }, 250);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [inSession, sessionDone, sessionCards, sessionIndex, settings]);
+
   const progressPct =
     sessionCards.length > 0
       ? Math.round(((sessionDone ? sessionCards.length : sessionIndex) / sessionCards.length) * 100)

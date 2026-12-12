@@ -72,7 +72,6 @@ The UK 11+ (GL Assessment & CEM) heavily tests vocabulary *in context* and word 
 
 ### 4.3 Common Word Quality Audit Tools *(Medium Impact · Small Effort)*
 - **What**: Filters in Admin → Common Words to spot gaps automatically:
-  - Words with only 1 definition (pre-multi-definition legacy words) with a one-click **"Regenerate 3 definitions"** button
   - Words with fewer than 3 distractors
   - Untagged words
 
@@ -84,10 +83,7 @@ The UK 11+ (GL Assessment & CEM) heavily tests vocabulary *in context* and word 
 - **What**: Add a lightweight Vite PWA service worker (`vite-plugin-pwa` or custom cache-first asset SW) + an offline write queue for `PATCH /api/words/:id/progress`.
 - **Why**: Enables practicing on an iPad in the car, train, or on a flight using cached app assets, cached word lists, and cached IndexedDB audio — syncing progress automatically when back online.
 
-### 5.2 Pre-Warm Audio for a Session or Tag *(Medium Impact · Small Effort)*
-- **What**: A subtle **"Download audio for offline"** button per tag (or pre-fetching the next 2 words silently during a Spelling session) so audio plays with zero latency even on slow hotel/mobile Wi-Fi.
-
-### 5.3 Keyboard & Tablet Ergonomics Polish *(Medium Impact · Small Effort)*
+### 5.2 Keyboard & Tablet Ergonomics Polish *(Medium Impact · Small Effort)*
 - **What**:
   - Subtle haptic/visual key press feedback and optional soft key-click sound toggle.
   - Landscape iPad split layout (prompt & letter tiles comfortably sized above a slightly wider keyboard).
@@ -98,6 +94,6 @@ The UK 11+ (GL Assessment & CEM) heavily tests vocabulary *in context* and word 
 ## 6. Suggested Next 3 Picks (Best Value-to-Effort)
 
 If choosing just three features to build next:
-1. **Cloze (Fill-in-the-Blank) & Synonyms/Antonyms Modes** — leverages data you *already* pay Gemini for and directly targets core UK 11+ paper formats with zero extra AI cost.
-2. **Admin "Regenerate legacy 1-definition words" + "Refresh from shared dictionary"** — upgrades older words in your database to the new 3-definition standard cleanly.
-3. **True Offline PWA + Pre-Fetch Next Word Audio** — makes iPad practice feel instantaneous and usable anywhere (car journeys, flights, patchy Wi-Fi).
+1. **Synonyms & Antonyms Drill Mode** — leverages `synonyms`/`antonyms` already stored on every card and targets core UK 11+ Verbal Reasoning papers with zero extra AI cost.
+2. **Confusion / Mistake Memory & Weekly Parent Digest** — turns existing practice history into targeted review traps and a calm weekly summary for parents.
+3. **True Offline PWA (Service Worker + Offline Progress Queue)** — pairs with the existing IndexedDB word audio cache so iPad practice works seamlessly on flights, trains, or patchy Wi-Fi.

@@ -130,7 +130,7 @@ Each word tracks **Spelling** and **Meaning** independently across 5 Leitner box
 
 ## 6. Words Tab (`WordLibrary.tsx`, `WordEditorDialog.tsx`, `AddByTagDialog.tsx`)
 
-- **Top actions**: **Advanced add** (opens full editor), **Bulk add** (import a tagged word pack from the shared Common Word Database), and **Export** (downloads JSON backup).
+- **Top actions**: **Advanced add** (opens full editor), **Bulk add** (import a tagged word pack from the shared Common Word Database), **Download audio** (pre-warms word-only audio into device IndexedDB for the currently filtered list/tag with live progress & cancel), and **Export** (downloads JSON backup).
 - **Quick add a single word**:
   1. Checks for duplicates in the student's notebook.
   2. In Shared Server mode, looks up the word in `common_words` first. If found, opens the **Review & approve** modal pre-filled with the shared entry (0 Gemini calls). The student can approve as-is, edit fields, **Flag for admin attention**, or **Regenerate with Gemini**.
