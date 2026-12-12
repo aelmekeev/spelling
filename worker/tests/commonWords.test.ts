@@ -122,4 +122,37 @@ describe('Worker Common Words & indexed common_word_tags routes', () => {
     }>('/api/common-words/tags', { token: adminToken });
     expect(tagsAfterDelete.data.tags.map((t) => [t.tag, t.totalCount])).toEqual([['Pack A', 1]]);
   });
+
+  it('rejects duplicate common words on create and rename with 409', async () => {
+    const h = makeHarness();
+    const adminToken = await h.loginAdmin();
+
+    const cw1 = await h.json<{ word: { id: string } }>('/api/common-words', {
+      method: 'POST',
+      token: adminToken,
+      body: sampleWordPayload('benevolent'),
+    });
+    expect(cw1.status).toBe(201);
+
+    const dup = await h.json<{ error: string }>('/api/common-words', {
+      method: 'POST',
+      token: adminToken,
+      body: sampleWordPayload('BENEVOLENT'),
+    });
+    expect(dup.status).toBe(409);
+
+    const cw2 = await h.json<{ word: { id: string } }>('/api/common-words', {
+      method: 'POST',
+      token: adminToken,
+      body: sampleWordPayload('resilient'),
+    });
+    expect(cw2.status).toBe(201);
+
+    const renameConflict = await h.json<{ error: string }>(`/api/common-words/${cw2.data.word.id}`, {
+      method: 'PUT',
+      token: adminToken,
+      body: sampleWordPayload('benevolent'),
+    });
+    expect(renameConflict.status).toBe(409);
+  });
 });

@@ -237,4 +237,92 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     expect(edited.data.word.flagged).toBe(false);
     expect(edited.data.word.definition).toBe('To frighten very badly.');
   });
+
+  it('rejects duplicate per-user words (409) and enforces LIMITS.maxWordsTotal (400) on single and bulk writes', async () => {
+    const h = makeHarness();
+    const adminToken = await h.loginAdmin();
+    const student = await h.registerUser('maya', '48291');
+    const studentToken = student.data.token!;
+    const userId = student.data.user!.id;
+
+    // Duplicate word for the same student is rejected with 409
+    const w1 = await h.json<{ word: { id: string } }>('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: sampleWordPayload('benevolent'),
+    });
+    expect(w1.status).toBe(201);
+
+    const dup = await h.json<{ error: string }>('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: sampleWordPayload('BENEVOLENT'),
+    });
+    expect(dup.status).toBe(409);
+
+    const w2 = await h.json<{ word: { id: string } }>('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: sampleWordPayload('resilient'),
+    });
+    expect(w2.status).toBe(201);
+
+    // Renaming w2 to an existing word in the same notebook returns 409
+    const renameDup = await h.json<{ error: string }>(`/api/words/${w2.data.word.id}`, {
+      method: 'PUT',
+      token: studentToken,
+      body: sampleWordPayload('benevolent'),
+    });
+    expect(renameDup.status).toBe(409);
+
+    // Seed up to 1,999 words total directly in SQLite to test maxWordsTotal (2,000) boundary fast
+    const now = '2026-12-12T00:00:00.000Z';
+    const progJson = JSON.stringify(defaultWordProgress(now));
+    h.rawDb.exec('BEGIN');
+    const stmt = h.rawDb.prepare(
+      `INSERT INTO user_words (id, user_id, word, part_of_speech, progress_json, created_at, updated_at)
+       VALUES (?, ?, ?, 'noun', ?, ?, ?)`
+    );
+    for (let i = 0; i < 1997; i++) {
+      stmt.run(`w_seed_${i}`, userId, `seedword${i}`, progJson, now, now);
+    }
+    h.rawDb.exec('COMMIT');
+
+    // Admin adds 2 common words in "Overflow Pack" -> bulk-from-tag (2 words > 1 slot left) must fail with 400
+    await h.json('/api/common-words', {
+      method: 'POST',
+      token: adminToken,
+      body: sampleWordPayload('ephemeral', { tags: ['Overflow Pack'] }),
+    });
+    await h.json('/api/common-words', {
+      method: 'POST',
+      token: adminToken,
+      body: sampleWordPayload('meticulous', { tags: ['Overflow Pack'] }),
+    });
+
+    const bulkTooMany = await h.json<{ error: string }>('/api/words/bulk-from-tag', {
+      method: 'POST',
+      token: studentToken,
+      body: { tag: 'Overflow Pack' },
+    });
+    expect(bulkTooMany.status).toBe(400);
+    expect(bulkTooMany.data.error).toContain('2000');
+
+    // Adding the 2,000th word succeeds
+    const word2000 = await h.json('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: sampleWordPayload('ephemeral'),
+    });
+    expect(word2000.status).toBe(201);
+
+    // Adding the 2,001st word is blocked with 400
+    const word2001 = await h.json<{ error: string }>('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: sampleWordPayload('meticulous'),
+    });
+    expect(word2001.status).toBe(400);
+    expect(word2001.data.error).toContain('2000');
+  });
 });

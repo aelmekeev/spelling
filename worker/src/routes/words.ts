@@ -115,6 +115,19 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
       toAdd.push(cw);
     }
 
+    const existingCount = (existingRes.results ?? []).length;
+    const remainingSlots = Math.max(0, LIMITS.maxWordsTotal - existingCount);
+    if (toAdd.length > remainingSlots) {
+      return jsonResponse(
+        {
+          error: `Adding ${toAdd.length} words would exceed the ${LIMITS.maxWordsTotal}-word notebook limit (${remainingSlots} slots remaining).`,
+        },
+        400,
+        origin,
+        allowedOrigins
+      );
+    }
+
     const now = new Date().toISOString();
     const progress = defaultWordProgress(now);
 
@@ -277,12 +290,40 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
       );
     }
 
+    const wordLower = validated.value.word.trim().toLowerCase();
+    const [countRow, existingUserWord] = await Promise.all([
+      env.DB.prepare('SELECT COUNT(*) AS cnt FROM user_words WHERE user_id = ?')
+        .bind(session.sub)
+        .first<{ cnt: number }>(),
+      env.DB.prepare(
+        'SELECT id FROM user_words WHERE user_id = ? AND LOWER(TRIM(word)) = ? LIMIT 1'
+      )
+        .bind(session.sub, wordLower)
+        .first<{ id: string }>(),
+    ]);
+    if (existingUserWord) {
+      return jsonResponse(
+        { error: `"${validated.value.word}" is already in your word list.` },
+        409,
+        origin,
+        allowedOrigins
+      );
+    }
+    if (Number(countRow?.cnt ?? 0) >= LIMITS.maxWordsTotal) {
+      return jsonResponse(
+        { error: `Maximum of ${LIMITS.maxWordsTotal} words in your notebook reached.` },
+        400,
+        origin,
+        allowedOrigins
+      );
+    }
+
     let linkedCommonId: string | null = commonIdCheck?.ok ? commonIdCheck.value : null;
     if (!linkedCommonId) {
       const existingCommon = await env.DB.prepare(
         'SELECT id FROM common_words WHERE word_lower = ? LIMIT 1'
       )
-        .bind(validated.value.word.toLowerCase())
+        .bind(wordLower)
         .first<{ id: string }>();
       if (existingCommon) {
         linkedCommonId = existingCommon.id;
@@ -290,7 +331,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         linkedCommonId = generateId('cw');
         await env.DB.batch([
           env.DB.prepare(
-            `INSERT INTO common_words (
+            `INSERT OR IGNORE INTO common_words (
               id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
               example_sentences_json, distractors_json, synonyms_json, antonyms_json,
               spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
@@ -299,7 +340,7 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
           ).bind(
             linkedCommonId,
             validated.value.word,
-            validated.value.word.toLowerCase(),
+            wordLower,
             validated.value.partOfSpeech,
             validated.value.syllables,
             validated.value.definition,
@@ -316,36 +357,54 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
           ),
           ...buildSyncCommonWordTagsStatements(env.DB, linkedCommonId, validated.value.tags),
         ]);
+        const canonicalCommon = await env.DB.prepare(
+          'SELECT id FROM common_words WHERE word_lower = ? LIMIT 1'
+        )
+          .bind(wordLower)
+          .first<{ id: string }>();
+        if (canonicalCommon) linkedCommonId = canonicalCommon.id;
       }
     }
 
-    await env.DB.prepare(
-      `INSERT INTO user_words (
-        id, user_id, common_word_id, word, part_of_speech, syllables, definition, definitions_json,
-        example_sentences_json, distractors_json, synonyms_json, antonyms_json,
-        spelling_tip, tags_json, progress_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
-        id,
-        session.sub,
-        linkedCommonId,
-        validated.value.word,
-        validated.value.partOfSpeech,
-        validated.value.syllables,
-        validated.value.definition,
-        JSON.stringify(validated.value.definitions),
-        JSON.stringify(validated.value.exampleSentences),
-        JSON.stringify(validated.value.distractors),
-        JSON.stringify(validated.value.synonyms),
-        JSON.stringify(validated.value.antonyms),
-        validated.value.spellingTip,
-        JSON.stringify(validated.value.tags),
-        JSON.stringify(progress),
-        now,
-        now
+    try {
+      await env.DB.prepare(
+        `INSERT INTO user_words (
+          id, user_id, common_word_id, word, part_of_speech, syllables, definition, definitions_json,
+          example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+          spelling_tip, tags_json, progress_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run();
+        .bind(
+          id,
+          session.sub,
+          linkedCommonId,
+          validated.value.word,
+          validated.value.partOfSpeech,
+          validated.value.syllables,
+          validated.value.definition,
+          JSON.stringify(validated.value.definitions),
+          JSON.stringify(validated.value.exampleSentences),
+          JSON.stringify(validated.value.distractors),
+          JSON.stringify(validated.value.synonyms),
+          JSON.stringify(validated.value.antonyms),
+          validated.value.spellingTip,
+          JSON.stringify(validated.value.tags),
+          JSON.stringify(progress),
+          now,
+          now
+        )
+        .run();
+    } catch (err) {
+      if (err instanceof Error && /UNIQUE constraint failed/i.test(err.message)) {
+        return jsonResponse(
+          { error: `"${validated.value.word}" is already in your word list.` },
+          409,
+          origin,
+          allowedOrigins
+        );
+      }
+      throw err;
+    }
 
     const created = await env.DB.prepare('SELECT * FROM user_words WHERE id = ? AND user_id = ?')
       .bind(id, session.sub)
@@ -567,6 +626,20 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
             word: { ...rowToUserWord(existingRow), ...validated.value, flagged: false, flaggedAt: undefined },
           },
           200,
+          origin,
+          allowedOrigins
+        );
+      }
+
+      const conflict = await env.DB.prepare(
+        'SELECT id FROM user_words WHERE user_id = ? AND LOWER(TRIM(word)) = ? AND id != ? LIMIT 1'
+      )
+        .bind(session.sub, validated.value.word.trim().toLowerCase(), id)
+        .first<{ id: string }>();
+      if (conflict) {
+        return jsonResponse(
+          { error: `"${validated.value.word}" is already in your word list.` },
+          409,
           origin,
           allowedOrigins
         );

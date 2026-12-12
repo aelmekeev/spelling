@@ -142,36 +142,61 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
     const validated = validateWordPayload(parsed.data);
     if (!validated.ok) return jsonResponse({ error: validated.error }, 400, origin, allowedOrigins);
 
+    const wordLower = validated.value.word.toLowerCase();
+    const existing = await env.DB.prepare('SELECT id FROM common_words WHERE word_lower = ?')
+      .bind(wordLower)
+      .first<{ id: string }>();
+    if (existing) {
+      return jsonResponse(
+        { error: `"${validated.value.word}" already exists in the common word database.` },
+        409,
+        origin,
+        allowedOrigins
+      );
+    }
+
     const now = new Date().toISOString();
     const id = generateId('cw');
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO common_words (
-          id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
-          example_sentences_json, distractors_json, synonyms_json, antonyms_json,
-          spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
-          flagged_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
-      ).bind(
-        id,
-        validated.value.word,
-        validated.value.word.toLowerCase(),
-        validated.value.partOfSpeech,
-        validated.value.syllables,
-        validated.value.definition,
-        JSON.stringify(validated.value.definitions),
-        JSON.stringify(validated.value.exampleSentences),
-        JSON.stringify(validated.value.distractors),
-        JSON.stringify(validated.value.synonyms),
-        JSON.stringify(validated.value.antonyms),
-        validated.value.spellingTip,
-        JSON.stringify(validated.value.tags),
-        session.username,
-        now,
-        now
-      ),
-      ...buildSyncCommonWordTagsStatements(env.DB, id, validated.value.tags),
-    ]);
+    try {
+      await env.DB.batch([
+        env.DB.prepare(
+          `INSERT INTO common_words (
+            id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
+            example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+            spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+            flagged_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
+        ).bind(
+          id,
+          validated.value.word,
+          wordLower,
+          validated.value.partOfSpeech,
+          validated.value.syllables,
+          validated.value.definition,
+          JSON.stringify(validated.value.definitions),
+          JSON.stringify(validated.value.exampleSentences),
+          JSON.stringify(validated.value.distractors),
+          JSON.stringify(validated.value.synonyms),
+          JSON.stringify(validated.value.antonyms),
+          validated.value.spellingTip,
+          JSON.stringify(validated.value.tags),
+          session.username,
+          now,
+          now
+        ),
+        ...buildSyncCommonWordTagsStatements(env.DB, id, validated.value.tags),
+      ]);
+    } catch (err) {
+      if (err instanceof Error && /UNIQUE constraint failed/i.test(err.message)) {
+        return jsonResponse(
+          { error: `"${validated.value.word}" already exists in the common word database.` },
+          409,
+          origin,
+          allowedOrigins
+        );
+      }
+      throw err;
+    }
     const created = await env.DB.prepare('SELECT * FROM common_words WHERE id = ?')
       .bind(id)
       .first<CommonWordRow>();
@@ -192,6 +217,20 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
       if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
       const validated = validateWordPayload(parsed.data);
       if (!validated.ok) return jsonResponse({ error: validated.error }, 400, origin, allowedOrigins);
+      const wordLower = validated.value.word.toLowerCase();
+      const conflict = await env.DB.prepare(
+        'SELECT id FROM common_words WHERE word_lower = ? AND id != ?'
+      )
+        .bind(wordLower, id)
+        .first<{ id: string }>();
+      if (conflict) {
+        return jsonResponse(
+          { error: `"${validated.value.word}" already exists in the common word database.` },
+          409,
+          origin,
+          allowedOrigins
+        );
+      }
       const now = new Date().toISOString();
       const res = await env.DB.prepare(
         `UPDATE common_words SET
@@ -203,7 +242,7 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
       )
         .bind(
           validated.value.word,
-          validated.value.word.toLowerCase(),
+          wordLower,
           validated.value.partOfSpeech,
           validated.value.syllables,
           validated.value.definition,

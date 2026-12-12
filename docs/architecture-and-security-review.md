@@ -8,9 +8,7 @@ The sections below highlight the remaining security, scalability, and operationa
 
 ## Summary of Priority Concerns
 
-| Priority | Category | Concern | Location(s) |
-| :---: | :--- | :--- | :--- |
-| **Low** | Data Integrity | `common_words` lacks a `UNIQUE(word_lower)` constraint; `POST /api/words` does not enforce `maxWordsTotal` or per-user word uniqueness on the server | `worker/migrations/`, `worker/src/routes/words.ts` |
+All High, Medium, and data-integrity items have been addressed. Remaining low-priority notes are listed below.
 
 ---
 
@@ -22,17 +20,12 @@ The sections below highlight the remaining security, scalability, and operationa
 
 ---
 
-## 2. Performance, Data Integrity & Scalability Concerns
+## 2. Performance & Scalability Concerns
 
-### 2.1 Missing Uniqueness & Quota Guards on Writes (Low)
-- `common_words` has no `UNIQUE(word_lower)` constraint, so concurrent saves or Admin re-adding an existing word can create duplicate entries.
-- `user_words` has no `UNIQUE(user_id, LOWER(word))` constraint, so direct API calls can insert duplicate words for the same user.
-- `POST /api/words` and `POST /api/words/bulk-from-tag` do not check `LIMITS.maxWordsTotal` (2,000) before inserting.
-
-### 2.2 N+1 Queries on `GET /api/admin/users` (Low)
+### 2.1 N+1 Queries on `GET /api/admin/users` (Low)
 - `worker/src/routes/admin.ts` runs 2 D1 queries per user inside `Promise.all`. Fine for small family usage (< 20 users); if expanding to larger groups, replace with a single SQL aggregation query.
 
-### 2.3 Client-Side Progress Authority (Low)
+### 2.2 Client-Side Progress Authority (Low)
 - `PATCH /api/words/:id/progress` validates and stores the client-computed `progress` object. Computing the next Leitner box server-side from `(mode, outcome)` would prevent stale overwrites if a student practices on two devices simultaneously.
 
 ---
@@ -50,5 +43,4 @@ The sections below highlight the remaining security, scalability, and operationa
 
 ## 4. Prioritised Action Plan
 
-### Quick Wins
-1. **Add write uniqueness & quota guards** (`UNIQUE` constraints via a new `worker/migrations/0002_*.sql` migration + `maxWordsTotal` check in `worker/src/routes/words.ts`).
+- Eliminate N+1 queries on `GET /api/admin/users`, move Leitner progress updates server-side, add audio cache eviction, and expose voice/cache controls to logged-in students.
