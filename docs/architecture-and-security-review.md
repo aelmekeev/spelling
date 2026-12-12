@@ -2,7 +2,7 @@
 
 This document captures an engineering audit of **Wordbook 11+**. The codebase has solid baseline security hygiene (parameterised SQL, PBKDF2 PIN hashing, HMAC session tokens, strict CORS, bounded payloads, structured Gemini schemas) and a clean modular Cloudflare Worker + shared TypeScript layout.
 
-The sections below highlight the remaining security, scalability, operational, and testing concerns worth addressing next.
+The sections below highlight the remaining security, scalability, and operational concerns worth addressing next.
 
 ---
 
@@ -11,7 +11,6 @@ The sections below highlight the remaining security, scalability, operational, a
 | Priority | Category | Concern | Location(s) |
 | :---: | :--- | :--- | :--- |
 | **Medium** | Operations / Migrations | Cloudflare D1 schema (`worker/schema.sql`) has no versioned migration files (`worker/migrations/*.sql`) | `worker/schema.sql`, `worker/wrangler.toml` |
-| **Medium** | Testing | Unit tests cover pure `shared/` and `src/lib/` logic only — zero HTTP integration tests for Worker routes and zero UI tests | `tests/core.test.ts` |
 | **Low** | Data Integrity | `common_words` lacks a `UNIQUE(word_lower)` constraint; `POST /api/words` does not enforce `maxWordsTotal` or per-user word uniqueness on the server | `worker/schema.sql`, `worker/src/routes/words.ts` |
 
 ---
@@ -60,18 +59,10 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ---
 
-## 4. Testing Gaps
-
-1. **No Worker route integration tests**: `tests/core.test.ts` (22 tests) covers pure logic in `shared/` and `src/lib/`, but Worker routes (`worker/src/routes/*`) have no automated HTTP tests verifying IDOR isolation, Read-Only Admin Preview zero-write guarantees, 3-signups/day cap, brute-force lockouts, or bulk-add tag merging.
-2. **No frontend component/E2E tests**: Pagination, progress/tag filter combinations, and the bottom-anchored spelling keyboard are verified manually rather than by automated UI tests.
-
----
-
-## 5. Prioritised Action Plan
+## 4. Prioritised Action Plan
 
 ### Quick Wins
 1. **Make `checkAiRateLimit` atomic** in `worker/src/limits.ts`.
 
 ### Medium-Term Improvements
-1. **Add Worker route integration tests** (using Vitest + Miniflare or mocked D1/R2) covering Auth, IDOR, Admin Preview read-only enforcement, and Bulk Add.
-2. **Adopt Wrangler D1 migrations** (`worker/migrations/`).
+1. **Adopt Wrangler D1 migrations** (`worker/migrations/`).

@@ -1,0 +1,240 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { defaultWordProgress } from '../../shared/validation.ts';
+import { createWorkerHarness, sampleWordPayload } from './helpers/testEnv.ts';
+
+describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag routes', () => {
+  const harnesses: Array<ReturnType<typeof createWorkerHarness>> = [];
+  const makeHarness = () => {
+    const h = createWorkerHarness();
+    harnesses.push(h);
+    return h;
+  };
+
+  afterEach(() => {
+    while (harnesses.length > 0) harnesses.pop()?.close();
+  });
+
+  it('strictly isolates student word notebooks against cross-user IDOR reads, edits, flags, progress & deletes', async () => {
+    const h = makeHarness();
+    const alice = await h.registerUser('alice', '11111');
+    const bob = await h.registerUser('bob', '22222');
+    const aliceToken = alice.data.token!;
+    const bobToken = bob.data.token!;
+
+    // Alice adds a word
+    const created = await h.json<{ word: { id: string; word: string } }>('/api/words', {
+      method: 'POST',
+      token: aliceToken,
+      body: sampleWordPayload('benevolent'),
+    });
+    expect(created.status).toBe(201);
+    const aliceWordId = created.data.word.id;
+
+    // Bob's list must be empty
+    const bobList = await h.json<{ words: unknown[] }>('/api/words', { token: bobToken });
+    expect(bobList.status).toBe(200);
+    expect(bobList.data.words).toEqual([]);
+
+    // Bob cannot edit, progress-update, flag, or unflag Alice's word
+    const bobPut = await h.json(`/api/words/${aliceWordId}`, {
+      method: 'PUT',
+      token: bobToken,
+      body: sampleWordPayload('hijacked'),
+    });
+    expect(bobPut.status).toBe(404);
+
+    const bobProgress = await h.json(`/api/words/${aliceWordId}/progress`, {
+      method: 'PATCH',
+      token: bobToken,
+      body: { progress: defaultWordProgress() },
+    });
+    expect(bobProgress.status).toBe(404);
+
+    const bobFlag = await h.json(`/api/words/${aliceWordId}/flag`, {
+      method: 'POST',
+      token: bobToken,
+      body: { mode: 'spelling', reason: 'idor attempt' },
+    });
+    expect(bobFlag.status).toBe(404);
+
+    const bobUnflag = await h.json(`/api/words/${aliceWordId}/unflag`, {
+      method: 'POST',
+      token: bobToken,
+      body: {},
+    });
+    expect(bobUnflag.status).toBe(404);
+
+    // Bob attempting DELETE on Alice's word must NOT delete Alice's row
+    await h.json(`/api/words/${aliceWordId}`, { method: 'DELETE', token: bobToken });
+
+    const aliceList = await h.json<{ words: Array<{ id: string; word: string; flagged: boolean }> }>(
+      '/api/words',
+      { token: aliceToken }
+    );
+    expect(aliceList.data.words.length).toBe(1);
+    expect(aliceList.data.words[0].word).toBe('benevolent');
+    expect(aliceList.data.words[0].flagged).toBe(false);
+  });
+
+  it('merges tags onto already-owned words during bulk-from-tag without disturbing progress or stats', async () => {
+    const h = makeHarness();
+    const adminToken = await h.loginAdmin();
+    const student = await h.registerUser('maya', '48291');
+    const studentToken = student.data.token!;
+
+    // Admin adds 3 common words tagged "Mock Pack"
+    for (const w of ['benevolent', 'meticulous', 'ephemeral']) {
+      const res = await h.json('/api/common-words', {
+        method: 'POST',
+        token: adminToken,
+        body: sampleWordPayload(w, { tags: ['Mock Pack'] }),
+      });
+      expect(res.status).toBe(201);
+    }
+
+    // Student already owns "benevolent" with a different tag AND mastered spelling progress
+    const ownedRes = await h.json<{ word: { id: string } }>('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: sampleWordPayload('benevolent', { tags: ['My Own Tag'] }),
+    });
+    expect(ownedRes.status).toBe(201);
+    const ownedId = ownedRes.data.word.id;
+
+    const customProgress = defaultWordProgress('2026-12-10T00:00:00.000Z');
+    customProgress.spelling = {
+      box: 3,
+      streak: 4,
+      attempts: 5,
+      correct: 5,
+      nextReviewAt: '2026-12-25T00:00:00.000Z',
+    };
+    const patchRes = await h.json(`/api/words/${ownedId}/progress`, {
+      method: 'PATCH',
+      token: studentToken,
+      body: { progress: customProgress, event: { mode: 'spelling', outcome: 'correct' } },
+    });
+    expect(patchRes.status).toBe(200);
+
+    // Student already owns "ephemeral" WITH the "Mock Pack" tag -> should be skipped
+    await h.json('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: sampleWordPayload('ephemeral', { tags: ['Mock Pack'] }),
+    });
+
+    // Bulk add "Mock Pack"
+    const bulk = await h.json<{
+      addedCount: number;
+      taggedExistingCount: number;
+      skippedCount: number;
+      words: Array<{ word: string }>;
+      updatedWords: Array<{ word: string; tags: string[] }>;
+    }>('/api/words/bulk-from-tag', {
+      method: 'POST',
+      token: studentToken,
+      body: { tag: 'Mock Pack' },
+    });
+
+    expect(bulk.status).toBe(201);
+    expect(bulk.data.addedCount).toBe(1); // meticulous
+    expect(bulk.data.words.map((w) => w.word)).toEqual(['meticulous']);
+    expect(bulk.data.taggedExistingCount).toBe(1); // benevolent got tagged
+    expect(bulk.data.updatedWords[0].word).toBe('benevolent');
+    expect(bulk.data.updatedWords[0].tags).toEqual(['My Own Tag', 'Mock Pack']);
+    expect(bulk.data.skippedCount).toBe(1); // ephemeral already had the tag
+
+    // Verify "benevolent" kept its exact spelling progress and practice_events count remained 1
+    const wordsAfter = await h.json<{
+      words: Array<{ id: string; word: string; tags: string[]; progress: typeof customProgress }>;
+    }>('/api/words', { token: studentToken });
+    const ben = wordsAfter.data.words.find((w) => w.word === 'benevolent')!;
+    expect(ben.tags).toEqual(['My Own Tag', 'Mock Pack']);
+    expect(ben.progress.spelling).toEqual(customProgress.spelling);
+
+    const stats = await h.json<{
+      stats: {
+        totalWords: number;
+        mastery: { spelling: { mastered: number } };
+        byMode: { spelling: { attempts: number; confident: number } };
+      };
+    }>('/api/stats', { token: studentToken });
+    expect(stats.status).toBe(200);
+    expect(stats.data.stats.totalWords).toBe(3);
+    expect(stats.data.stats.mastery.spelling.mastered).toBe(1);
+    expect(stats.data.stats.byMode.spelling.attempts).toBe(1);
+    expect(stats.data.stats.byMode.spelling.confident).toBe(1);
+  });
+
+  it('flags both user_words and linked common_words on practice flag, and clears flag on unflag or edit', async () => {
+    const h = makeHarness();
+    const adminToken = await h.loginAdmin();
+    const student = await h.registerUser('maya', '48291');
+    const studentToken = student.data.token!;
+
+    const cw = await h.json<{ word: { id: string } }>('/api/common-words', {
+      method: 'POST',
+      token: adminToken,
+      body: sampleWordPayload('terrify', { tags: ['Pack A'] }),
+    });
+    const commonId = cw.data.word.id;
+
+    const uw = await h.json<{ word: { id: string; commonWordId: string } }>('/api/words', {
+      method: 'POST',
+      token: studentToken,
+      body: { ...sampleWordPayload('terrify'), commonWordId: commonId },
+    });
+    const wordId = uw.data.word.id;
+
+    // Flag during spelling practice
+    const flagged = await h.json<{ word: { flagged: boolean }; commonFlagged: boolean }>(
+      `/api/words/${wordId}/flag`,
+      {
+        method: 'POST',
+        token: studentToken,
+        body: { mode: 'spelling', reason: 'Audio says terrifying' },
+      }
+    );
+    expect(flagged.status).toBe(200);
+    expect(flagged.data.word.flagged).toBe(true);
+    expect(flagged.data.commonFlagged).toBe(true);
+
+    // Admin sees the common word flagged
+    const adminCw = await h.json<{
+      words: Array<{ id: string; flagged: boolean; flagReason: string; flaggedBy: string }>;
+    }>('/api/common-words', { token: adminToken });
+    expect(adminCw.data.words[0]).toMatchObject({
+      id: commonId,
+      flagged: true,
+      flagReason: 'Audio says terrifying',
+      flaggedBy: 'maya',
+    });
+
+    // Student unflags their own word
+    const unflagged = await h.json<{ word: { flagged: boolean } }>(`/api/words/${wordId}/unflag`, {
+      method: 'POST',
+      token: studentToken,
+      body: {},
+    });
+    expect(unflagged.status).toBe(200);
+    expect(unflagged.data.word.flagged).toBe(false);
+
+    // Re-flag and verify editing clears the flag automatically
+    await h.json(`/api/words/${wordId}/flag`, {
+      method: 'POST',
+      token: studentToken,
+      body: { mode: 'meaning' },
+    });
+    const edited = await h.json<{ word: { flagged: boolean; definition: string } }>(
+      `/api/words/${wordId}`,
+      {
+        method: 'PUT',
+        token: studentToken,
+        body: sampleWordPayload('terrify', { definition: 'To frighten very badly.' }),
+      }
+    );
+    expect(edited.status).toBe(200);
+    expect(edited.data.word.flagged).toBe(false);
+    expect(edited.data.word.definition).toBe('To frighten very badly.');
+  });
+});

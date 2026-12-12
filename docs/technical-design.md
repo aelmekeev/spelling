@@ -85,19 +85,22 @@ flowchart LR
 │   ├── wrangler.toml           # Worker bindings (DB D1, AUDIO_CACHE R2) & env vars
 │   ├── .dev.vars.example       # Template for local `wrangler dev` secrets
 │   ├── schema.sql              # Cloudflare D1 SQLite DDL
-│   └── src/
-│       ├── index.ts            # Top-level fetch entrypoint, CORS, session auth, global error handler
-│       ├── types.ts            # Env, RequestContext, AuthedRequestContext, D1 row types
-│       ├── http.ts             # CORS/security headers, bounded JSON reader, ID & SHA-256 helpers
-│       ├── dbHelpers.ts        # Row mappers, signup counter, Bearer token verification
-│       ├── limits.ts           # Config override resolution, D1 AI usage tracking, per-IP burst limiter
-│       └── routes/
-│           ├── auth.ts         # /api/health, /api/auth/config, /register, /login, /me
-│           ├── commonWords.ts  # /api/common-words/* (lookup, tags, by-tag, flag, Admin CRUD)
-│           ├── admin.ts        # /api/admin/users/*, /api/admin/preview
-│           ├── words.ts        # /api/stats, /api/words/* (CRUD, progress, bulk-from-tag)
-│           └── ai.ts           # /api/ai/usage, /tts (R2 cached), /enrich, /explain + Gemini client
-├── tests/core.test.ts          # 22 Vitest unit tests covering shared & lib logic
+│   ├── src/
+│   │   ├── index.ts            # Top-level fetch entrypoint, CORS, session auth, global error handler
+│   │   ├── types.ts            # Env, RequestContext, AuthedRequestContext, D1 row types
+│   │   ├── http.ts             # CORS/security headers, bounded JSON reader, ID & SHA-256 helpers
+│   │   ├── dbHelpers.ts        # Row mappers, signup counter, Bearer token verification
+│   │   ├── limits.ts           # Config override resolution, D1 AI usage tracking, per-IP burst limiter
+│   │   └── routes/
+│   │       ├── auth.ts         # /api/health, /api/auth/config, /register, /login, /me
+│   │       ├── commonWords.ts  # /api/common-words/* (lookup, tags, by-tag, flag, Admin CRUD)
+│   │       ├── admin.ts        # /api/admin/users/*, /api/admin/preview
+│   │       ├── words.ts        # /api/stats, /api/words/* (CRUD, progress, bulk-from-tag)
+│   │       └── ai.ts           # /api/ai/usage, /tts (R2 cached), /tts/regenerate, /enrich, /explain
+│   └── tests/                  # SQLite-backed (node:sqlite) HTTP integration tests per route file
+│       ├── helpers/testEnv.ts  # In-memory D1 (schema.sql) + R2 harness
+│       └── *.test.ts           # auth, words, admin, commonWords, ai route integration tests
+├── tests/                      # Module-matched Vitest unit tests (*.test.ts) & React UI tests (*.test.tsx)
 └── .github/workflows/
     └── deploy-pages.yml        # CI: install -> test -> Worker typecheck -> build -> Pages deploy
 ```

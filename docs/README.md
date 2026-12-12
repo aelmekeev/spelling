@@ -8,7 +8,7 @@ This folder documents the current state of **Wordbook 11+** so both **humans** a
 | :--- | :--- | :--- |
 | [**Functional Guide (`functionality.md`)**](./functionality.md) | Users, parents, designers, agents | Complete specification of every user role, screen, practice mode, spaced-repetition rule, word lifecycle, and customisation setting. |
 | [**Technical Design (`technical-design.md`)**](./technical-design.md) | Developers & AI agents | System architecture, module map, D1 database schema, REST API contract, audio & Gemini AI pipelines, and deployment setup. |
-| [**Architecture & Security Review (`architecture-and-security-review.md`)**](./architecture-and-security-review.md) | Maintainers & reviewers | Audit of security, scalability limits, operational/cost considerations, testing gaps, and a prioritised action plan. |
+| [**Architecture & Security Review (`architecture-and-security-review.md`)**](./architecture-and-security-review.md) | Maintainers & reviewers | Audit of security, scalability limits, operational/cost considerations, and a prioritised action plan. |
 | [**Future Feature Ideas (`future-ideas.md`)**](./future-ideas.md) | Product planning | Curated backlog of features for 11+ spelling & vocabulary study, parent/admin tooling, and offline PWA support. |
 
 ## Quick Orientation (For AI Agents & Contributors)
@@ -18,7 +18,7 @@ This folder documents the current state of **Wordbook 11+** so both **humans** a
 - **Key commands**:
   - `npm run dev` — local Vite frontend dev server (`http://localhost:5173`)
   - `npm run worker:dev` — local Cloudflare Worker dev server (local D1 + R2 via Wrangler)
-  - `npm test` — Vitest unit test suite (`tests/core.test.ts`)
+  - `npm test` — Vitest suite (`tests/*.test.ts(x)` unit & React UI tests + `worker/tests/*.test.ts` SQLite-backed HTTP route integration tests)
   - `npm run build` — frontend TypeScript check (`tsc -b`) + production bundle (`dist/`)
   - `npm run worker:typecheck` — TypeScript check for Cloudflare Worker + `shared/`
   - `npm run worker:deploy` — deploy Worker to Cloudflare
