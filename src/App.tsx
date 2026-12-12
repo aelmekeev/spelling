@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ExplainVerdict, ValidatedWordInput } from '../shared/validation.ts';
 import { AdminDashboard, type AdminTab } from './components/AdminDashboard.tsx';
 import { AuthScreen } from './components/AuthScreen.tsx';
+import { ClozeChoicePractice } from './components/ClozeChoicePractice.tsx';
+import { ClozeSpellingPractice } from './components/ClozeSpellingPractice.tsx';
 import { ExplainPractice } from './components/ExplainPractice.tsx';
 import { Header, type ActiveTab } from './components/Header.tsx';
 import { HomeDashboard } from './components/HomeDashboard.tsx';
@@ -306,8 +308,12 @@ export function App() {
     if (cards.length === 0) {
       setBannerError(
         config.mode === 'meaning'
-          ? 'No matching words have a definition yet. Add definitions in Word List first.'
-          : 'No words match those filters yet.'
+          ? 'No matching words have a definition yet. Add definitions in Words first.'
+          : config.mode === 'cloze_choice'
+            ? 'No matching words have an example sentence yet. Add example sentences in Words first.'
+            : config.mode === 'cloze_spelling'
+              ? 'No matching words have both a definition and an example sentence yet.'
+              : 'No words match those filters yet.'
       );
       return;
     }
@@ -556,6 +562,21 @@ export function App() {
                   key={`${currentCard.word.id}-${sessionIndex}`}
                   word={currentCard.word}
                   allWords={words}
+                  settings={settings}
+                  onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
+                />
+              ) : currentCard.mode === 'cloze_choice' ? (
+                <ClozeChoicePractice
+                  key={`${currentCard.word.id}-${sessionIndex}`}
+                  word={currentCard.word}
+                  allWords={words}
+                  settings={settings}
+                  onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
+                />
+              ) : currentCard.mode === 'cloze_spelling' ? (
+                <ClozeSpellingPractice
+                  key={`${currentCard.word.id}-${sessionIndex}`}
+                  word={currentCard.word}
                   settings={settings}
                   onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
                 />

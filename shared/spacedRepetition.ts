@@ -11,7 +11,12 @@ import type { ExplainVerdict, TrackProgressInput, WordProgressInput } from './va
 export const BOX_INTERVAL_DAYS = [0, 1, 3, 7, 18] as const;
 
 export type MasteryLabel = 'New' | 'Learning' | 'Familiar' | 'Mastered';
-export type PracticeEventMode = 'spelling' | 'meaning' | 'explain';
+export type PracticeEventMode =
+  | 'spelling'
+  | 'meaning'
+  | 'explain'
+  | 'cloze_choice'
+  | 'cloze_spelling';
 export type PracticeEventOutcome = 'correct' | 'hinted' | 'incorrect' | ExplainVerdict;
 
 export function getTrackMasteryLabel(track: TrackProgressInput): MasteryLabel {
@@ -30,14 +35,17 @@ export function isTrackDue(track: TrackProgressInput, nowMs = Date.now()): boole
 export function updateTrackProgress(
   track: TrackProgressInput,
   result: 'correct' | 'hinted' | 'incorrect',
-  now = new Date()
+  now = new Date(),
+  maxBox = 4
 ): TrackProgressInput {
   const nowIso = now.toISOString();
   let nextBox = track.box;
   let nextStreak = track.streak;
 
   if (result === 'correct') {
-    nextBox = Math.min(4, track.box + 1);
+    const cappedMax = Math.max(0, Math.min(4, maxBox));
+    // Never demote a word that already exceeded cappedMax (e.g. a Mastered word practised in Cloze Choice)
+    nextBox = Math.max(track.box, Math.min(cappedMax, track.box + 1));
     nextStreak = track.streak + 1;
   } else if (result === 'hinted') {
     // Keep current box (max 1) so the word returns soon without feeling punitive
@@ -85,6 +93,33 @@ export function updateWordProgressForMode(
     return {
       ...progress,
       meaning: updateTrackProgress(progress.meaning, mapped, now),
+    };
+  }
+  if (mode === 'cloze_choice') {
+    const mapped =
+      outcome === 'correct' || outcome === 'hinted' || outcome === 'incorrect'
+        ? outcome
+        : 'incorrect';
+    // Cloze Choice builds contextual meaning up to Familiar (box 2) but never promotes to Mastered (box 3+)
+    return {
+      ...progress,
+      meaning: updateTrackProgress(progress.meaning, mapped, now, 2),
+    };
+  }
+  if (mode === 'cloze_spelling') {
+    const mapped =
+      outcome === 'correct' || outcome === 'hinted' || outcome === 'incorrect'
+        ? outcome
+        : 'incorrect';
+    // Cloze Spelling requires active recall + hint-free spelling: unhinted correct advances both tracks uncapped;
+    // hinted/incorrect updates spelling only without unfairly penalising meaning for a spelling slip.
+    return {
+      ...progress,
+      spelling: updateTrackProgress(progress.spelling, mapped, now),
+      meaning:
+        mapped === 'correct'
+          ? updateTrackProgress(progress.meaning, 'correct', now)
+          : progress.meaning,
     };
   }
   // Explain mode also gently nudges meaning mastery when spot_on

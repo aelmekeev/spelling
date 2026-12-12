@@ -42,7 +42,9 @@
 - **Choose practice mode** (4 cards — tapping an already-selected mode immediately starts a session):
   - **Spelling**: Hear and spell with the hint-free keyboard.
   - **Meaning**: Pick the right definition from 4 choices.
-  - **Mixed**: Mixes spelling and meaning based on what's due.
+  - **Cloze Choice**: Pick the word that fits the blanked sentence.
+  - **Cloze Spelling**: Recall and spell the missing word from a blanked sentence + meaning clue.
+  - **Mixed**: Blends Spelling, Meaning, Cloze Choice, and Cloze Spelling based on what's due.
   - **Explain** *(Beta)*: Explain aloud in your own words.
 - **Session controls**:
   - **Session length**: 5, 8, 10, or 15 words (defaults to user's saved preference).
@@ -75,7 +77,17 @@
 - Supports keyboard shortcuts (`1`–`4` or `A`–`D` to answer, `Enter` to advance).
 - After reveal, shows the example sentence, any alternate definitions (`Also: …`), optional synonyms/antonyms, and attributes peer distractors (*Meaning of "…"*) to reinforce cross-word learning.
 
-### 4.3 Explain Aloud Mode — Beta (`ExplainPractice.tsx` + `recorder.ts`)
+### 4.3 Cloze Choice Mode (`ClozeChoicePractice.tsx` + `clozeOptions.ts`)
+- Shows one of the word's example sentences with the target word (and inflections) masked (`______`) and 4 shuffled word choices (preferring same-part-of-speech peer words from the user's notebook, excluding synonyms, with built-in UK 11+ fallbacks if the notebook has fewer than 4 words).
+- Supports keyboard shortcuts (`1`–`4` or `A`–`D`, `Enter` to advance) and reveals the full sentence, definition, audio playback, and meanings of each choice after answering.
+- **Progress**: Correct advances `meaning` by `+1` **capped at Box 2 (`Familiar`)** (never demoting words already at Box 3–4, and never promoting to `Mastered` from Cloze Choice alone); incorrect resets `meaning` to Box 0. Attempts roll into **Meaning** accuracy on the Stats tab.
+
+### 4.4 Cloze Spelling Mode (`ClozeSpellingPractice.tsx`)
+- Shows a blanked example sentence alongside one of the word's definitions and part of speech, using the bottom-anchored hint-free `CustomKeyboard` without auto-playing spoken audio.
+- Optional hints (*First letter*, *Syllable count*, *Hear word (hint)*) mark the attempt as `hinted`.
+- **Progress**: Unhinted correct advances **both** `spelling` and `meaning` uncapped up to Box 4 (`Mastered`); hinted/incorrect updates `spelling` only without penalising `meaning` for a spelling typo. Attempts roll into **Spelling** accuracy on the Stats tab.
+
+### 4.5 Explain Aloud Mode — Beta (`ExplainPractice.tsx` + `recorder.ts`)
 - Tap-to-record voice capture (up to 30 seconds, with live mic level meter and **Cancel** button) requiring HTTPS or `localhost`.
 - Sends the audio clip + target word + reference definitions to Gemini native audio (`gemini-3.5-flash-lite`), which returns:
   - `transcript`
@@ -85,14 +97,14 @@
 - Audio is evaluated in memory and **discarded immediately** (never stored).
 - Student can **Try again** or click **Next word**.
 
-### 4.4 Flagging a Word During Practice (All Modes)
-- Every practice mode (`Spelling`, `Meaning`, `Mixed`, `Explain`) displays a **Flag** icon button in the session top bar.
+### 4.6 Flagging a Word During Practice (All Modes)
+- Every practice mode (`Spelling`, `Meaning`, `Cloze Choice`, `Cloze Spelling`, `Mixed`, `Explain`) displays a **Flag** icon button in the session top bar.
 - Tapping it immediately:
   1. Flags the word on the student's notebook **and** flags the matching entry in the shared Common Word Database so Admin is alerted too.
   2. Skips to the next question without recording any result, progress change, or practice event for that word in the session.
   3. Excludes the flagged word from future practice sessions until edited & saved or unflagged on the **Words** tab.
 
-### 4.5 Session Summary (`SessionSummary.tsx`)
+### 4.7 Session Summary (`SessionSummary.tsx`)
 - Summarises cards completed, confident count, and words to revisit, with quick actions for **Practice again**, **Practice tricky words**, or **Back to home**.
 
 ---

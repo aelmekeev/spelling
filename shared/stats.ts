@@ -1,3 +1,4 @@
+import type { PracticeEventMode } from './spacedRepetition.ts';
 import type { ExplainVerdict, WordProgressInput } from './validation.ts';
 
 export interface StatsWordLike {
@@ -38,7 +39,7 @@ export interface ComputedUserStats {
   recentEvents: Array<{
     id: string;
     word: string;
-    mode: 'spelling' | 'meaning' | 'explain';
+    mode: PracticeEventMode;
     outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict;
     createdAt: string;
   }>;
@@ -108,11 +109,16 @@ export function buildUserStatsFromAggregates(
   for (const row of aggregates.modeOutcomes) {
     const cnt = Math.max(0, Math.trunc(Number(row.count) || 0));
     if (cnt === 0) continue;
-    if (row.mode === 'spelling' || row.mode === 'meaning') {
-      byMode[row.mode].attempts += cnt;
-      if (row.outcome === 'correct') byMode[row.mode].confident += cnt;
-      else if (row.outcome === 'hinted') byMode[row.mode].hinted += cnt;
-      else byMode[row.mode].missed += cnt;
+    if (row.mode === 'spelling' || row.mode === 'cloze_spelling') {
+      byMode.spelling.attempts += cnt;
+      if (row.outcome === 'correct') byMode.spelling.confident += cnt;
+      else if (row.outcome === 'hinted') byMode.spelling.hinted += cnt;
+      else byMode.spelling.missed += cnt;
+    } else if (row.mode === 'meaning' || row.mode === 'cloze_choice') {
+      byMode.meaning.attempts += cnt;
+      if (row.outcome === 'correct') byMode.meaning.confident += cnt;
+      else if (row.outcome === 'hinted') byMode.meaning.hinted += cnt;
+      else byMode.meaning.missed += cnt;
     } else if (row.mode === 'explain') {
       byMode.explain.attempts += cnt;
       if (row.outcome === 'spot_on') byMode.explain.spotOn += cnt;
@@ -131,7 +137,7 @@ export function buildUserStatsFromAggregates(
     recentEvents: recentEvents.slice(0, 25).map((ev) => ({
       id: ev.id,
       word: ev.word,
-      mode: ev.mode as 'spelling' | 'meaning' | 'explain',
+      mode: ev.mode as PracticeEventMode,
       outcome: ev.outcome as 'correct' | 'hinted' | 'incorrect' | ExplainVerdict,
       createdAt: ev.createdAt,
     })),

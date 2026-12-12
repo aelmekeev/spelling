@@ -1219,6 +1219,52 @@ dialog.app-dialog::backdrop {
   border-bottom: 0;
 }
 
+.stats-panels-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+@media (max-width: 760px) {
+  .stats-panels-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cloze-sentence-prompt {
+  margin: 12px auto 0;
+  max-width: 600px;
+  font-family: var(--font-serif);
+  font-size: clamp(1.18rem, 2.8vw, 1.48rem);
+  line-height: 1.5;
+  color: var(--ink);
+  text-align: center;
+}
+
+.cloze-meaning-clue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 600px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-size: 0.96rem;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.cloze-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .form-grid-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -1227,6 +1273,12 @@ dialog.app-dialog::backdrop {
 }
 
 @media (max-width: 680px) {
+  .stats-panels-grid {
+    grid-template-columns: 1fr;
+  }
+  .cloze-choice-grid {
+    grid-template-columns: 1fr;
+  }
   .header-inner {
     flex-direction: column;
     align-items: stretch;

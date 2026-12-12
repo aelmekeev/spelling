@@ -35,9 +35,12 @@ describe('aggregated user statistics', () => {
         attempts30d: 720,
         modeOutcomes: [
           { mode: 'spelling', outcome: 'correct', count: 800 },
+          { mode: 'cloze_spelling', outcome: 'correct', count: 20 },
           { mode: 'spelling', outcome: 'hinted', count: 50 },
           { mode: 'spelling', outcome: 'incorrect', count: 150 },
           { mode: 'meaning', outcome: 'correct', count: 600 },
+          { mode: 'cloze_choice', outcome: 'correct', count: 25 },
+          { mode: 'cloze_choice', outcome: 'incorrect', count: 5 },
           { mode: 'explain', outcome: 'spot_on', count: 40 },
           { mode: 'explain', outcome: 'almost', count: 15 },
         ],
@@ -48,16 +51,16 @@ describe('aggregated user statistics', () => {
     expect(stats.attempts7d).toBe(180);
     expect(stats.attempts30d).toBe(720);
     expect(stats.byMode.spelling).toEqual({
-      attempts: 1000,
-      confident: 800,
+      attempts: 1020,
+      confident: 820,
       hinted: 50,
       missed: 150,
     });
     expect(stats.byMode.meaning).toEqual({
-      attempts: 600,
-      confident: 600,
+      attempts: 630,
+      confident: 625,
       hinted: 0,
-      missed: 0,
+      missed: 5,
     });
     expect(stats.byMode.explain).toEqual({
       attempts: 55,

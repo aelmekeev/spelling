@@ -24,7 +24,7 @@ import type {
   UserWordRow,
 } from '../types.ts';
 
-const VALID_MODES = new Set(['spelling', 'meaning', 'explain']);
+const VALID_MODES = new Set(['spelling', 'meaning', 'explain', 'cloze_choice', 'cloze_spelling']);
 const VALID_OUTCOMES = new Set(['correct', 'hinted', 'incorrect', 'spot_on', 'almost', 'not_quite']);
 
 export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Response | null> {

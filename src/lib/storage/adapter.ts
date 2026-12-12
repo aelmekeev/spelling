@@ -1,3 +1,4 @@
+import type { PracticeEventMode } from '../../../shared/spacedRepetition.ts';
 import { computeUserStats } from '../../../shared/stats.ts';
 import {
   defaultWordProgress,
@@ -203,7 +204,7 @@ export async function saveWord(
 export async function flagUserWord(
   settings: AppSettings,
   word: WordEntry,
-  mode?: 'spelling' | 'meaning' | 'explain'
+  mode?: PracticeEventMode
 ): Promise<WordEntry> {
   if (settings.backendMode === 'remote-server') {
     const res = await remoteFlagUserWord({ serverUrl: settings.serverUrl }, word.id, { mode });
@@ -244,7 +245,7 @@ export async function saveWordProgress(
   word: WordEntry,
   progress: WordProgressInput,
   event?: {
-    mode: 'spelling' | 'meaning' | 'explain';
+    mode: PracticeEventMode;
     outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict;
   }
 ): Promise<WordEntry> {

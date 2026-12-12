@@ -1,3 +1,4 @@
+import { formatPracticeModeLabel } from '../lib/spacedRepetition.ts';
 import type { SessionResultItem } from '../types/word.ts';
 
 interface SessionSummaryProps {
@@ -56,8 +57,8 @@ export function SessionSummary({
                   <span className="word-row-word" style={{ fontSize: '1.1rem' }}>
                     {item.word}
                   </span>
-                  <span className="field-hint" style={{ marginLeft: 10, textTransform: 'capitalize' }}>
-                    {item.mode}
+                  <span className="field-hint" style={{ marginLeft: 10 }}>
+                    {formatPracticeModeLabel(item.mode)}
                   </span>
                   {item.detail ? (
                     <div className="field-hint" style={{ marginTop: 2 }}>

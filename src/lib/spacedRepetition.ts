@@ -4,6 +4,7 @@ import {
   updateTrackProgress,
   updateWordProgressForMode,
   type MasteryLabel,
+  type PracticeEventMode,
 } from '../../shared/spacedRepetition.ts';
 import type { TrackProgressInput } from '../../shared/validation.ts';
 import type { PracticeMode, SessionCard, WordEntry } from '../types/word.ts';
@@ -14,7 +15,37 @@ export {
   updateTrackProgress,
   updateWordProgressForMode,
   type MasteryLabel,
+  type PracticeEventMode,
 };
+
+export function formatPracticeModeLabel(mode: PracticeEventMode): string {
+  switch (mode) {
+    case 'spelling':
+      return 'Spelling';
+    case 'meaning':
+      return 'Meaning';
+    case 'cloze_choice':
+      return 'Cloze choice';
+    case 'cloze_spelling':
+      return 'Cloze spelling';
+    case 'explain':
+      return 'Explain';
+  }
+}
+
+function hasDefinition(word: WordEntry): boolean {
+  return (
+    Boolean(word.definition.trim()) ||
+    (Array.isArray(word.definitions) && word.definitions.some((d) => d.trim().length > 0))
+  );
+}
+
+function hasExampleSentence(word: WordEntry): boolean {
+  return (
+    Array.isArray(word.exampleSentences) &&
+    word.exampleSentences.some((s) => s.trim().length > 0)
+  );
+}
 
 function trackPriorityScore(track: TrackProgressInput, nowMs: number): number {
   const due = isTrackDue(track, nowMs);
@@ -32,6 +63,8 @@ function trackPriorityScore(track: TrackProgressInput, nowMs: number): number {
   score += Math.random() * 12;
   return score;
 }
+
+type MixedCandidateMode = 'spelling' | 'meaning' | 'cloze_choice' | 'cloze_spelling';
 
 export function buildPracticeSession(options: {
   words: WordEntry[];
@@ -51,7 +84,13 @@ export function buildPracticeSession(options: {
       }
     }
     if (mode === 'meaning') {
-      return Boolean(w.definition.trim());
+      return hasDefinition(w);
+    }
+    if (mode === 'cloze_choice') {
+      return hasExampleSentence(w);
+    }
+    if (mode === 'cloze_spelling') {
+      return hasExampleSentence(w) && hasDefinition(w);
     }
     return true;
   });
@@ -61,7 +100,7 @@ export function buildPracticeSession(options: {
       const spTricky = w.progress.spelling.attempts > 0 && w.progress.spelling.box <= 1;
       const mnTricky = w.progress.meaning.attempts > 0 && w.progress.meaning.box <= 1;
       if (mode === 'spelling') return spTricky;
-      if (mode === 'meaning' || mode === 'explain') return mnTricky;
+      if (mode === 'meaning' || mode === 'explain' || mode === 'cloze_choice') return mnTricky;
       return spTricky || mnTricky;
     });
   }
@@ -72,7 +111,7 @@ export function buildPracticeSession(options: {
     const score =
       mode === 'spelling'
         ? trackPriorityScore(word.progress.spelling, nowMs)
-        : mode === 'meaning' || mode === 'explain'
+        : mode === 'meaning' || mode === 'explain' || mode === 'cloze_choice'
           ? trackPriorityScore(word.progress.meaning, nowMs)
           : Math.max(
               trackPriorityScore(word.progress.spelling, nowMs),
@@ -85,20 +124,62 @@ export function buildPracticeSession(options: {
 
   const selected = scored.slice(0, Math.max(1, count)).map((s) => s.word);
 
-  return selected.map((word, idx) => {
-    if (mode === 'mixed') {
-      const canMeaning = Boolean(word.definition.trim());
-      if (!canMeaning) {
-        return { word, mode: 'spelling' };
-      }
-      // Prefer whichever skill is weaker for this word, alternating gently when tied
-      const spBox = word.progress.spelling.box;
-      const mnBox = word.progress.meaning.box;
-      const chosenMode =
-        spBox < mnBox ? 'spelling' : mnBox < spBox ? 'meaning' : idx % 2 === 0 ? 'spelling' : 'meaning';
-      return { word, mode: chosenMode };
+  if (mode !== 'mixed') {
+    return selected.map((word) => ({ word, mode }));
+  }
+
+  // Mixed mode blends all 4 core modes (spelling, meaning, cloze_choice, cloze_spelling — excluding explain),
+  // favouring each word's weaker skill while rotating modes evenly across the session.
+  const modeCounts: Record<MixedCandidateMode, number> = {
+    spelling: 0,
+    meaning: 0,
+    cloze_choice: 0,
+    cloze_spelling: 0,
+  };
+
+  return selected.map((word) => {
+    const canMeaning = hasDefinition(word);
+    const canSentence = hasExampleSentence(word);
+    const available: MixedCandidateMode[] = ['spelling'];
+    if (canMeaning) available.push('meaning');
+    if (canSentence) available.push('cloze_choice');
+    if (canSentence && canMeaning) available.push('cloze_spelling');
+
+    const spBox = word.progress.spelling.box;
+    const mnBox = word.progress.meaning.box;
+
+    let preferredOrder: MixedCandidateMode[];
+    if (mnBox < spBox) {
+      // Meaning needs work: use cloze_choice to scaffold < Familiar, meaning/cloze_spelling to master
+      preferredOrder =
+        mnBox < 2
+          ? ['cloze_choice', 'meaning', 'cloze_spelling', 'spelling']
+          : ['meaning', 'cloze_spelling', 'cloze_choice', 'spelling'];
+    } else if (spBox < mnBox) {
+      preferredOrder = ['spelling', 'cloze_spelling', 'meaning', 'cloze_choice'];
+    } else {
+      preferredOrder = ['spelling', 'meaning', 'cloze_choice', 'cloze_spelling'];
     }
-    return { word, mode };
+
+    const validPreferred = preferredOrder.filter((m) => available.includes(m));
+    // Focus on the skill-relevant pool when there's a clear skill gap, otherwise balance all 4 modes
+    const skillPool =
+      mnBox < spBox
+        ? validPreferred.filter((m) => m !== 'spelling')
+        : spBox < mnBox
+          ? validPreferred.filter((m) => m === 'spelling' || m === 'cloze_spelling')
+          : validPreferred;
+    const pool = skillPool.length > 0 ? skillPool : validPreferred;
+
+    // Pick the least-used mode in the pool to ensure balanced variety across all 4 modes
+    let chosen = pool[0];
+    for (const candidate of pool) {
+      if (modeCounts[candidate] < modeCounts[chosen]) {
+        chosen = candidate;
+      }
+    }
+    modeCounts[chosen] += 1;
+    return { word, mode: chosen };
   });
 }
 

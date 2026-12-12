@@ -33,9 +33,19 @@ const MODE_OPTIONS: Array<{
     desc: 'Pick the right meaning.',
   },
   {
+    id: 'cloze_choice',
+    title: 'Cloze Choice',
+    desc: 'Pick the word for the blank.',
+  },
+  {
+    id: 'cloze_spelling',
+    title: 'Cloze Spelling',
+    desc: 'Recall & spell the missing word.',
+  },
+  {
     id: 'mixed',
     title: 'Mixed',
-    desc: 'Spelling & meaning mix.',
+    desc: 'Spelling, meaning & cloze mix.',
   },
   {
     id: 'explain',

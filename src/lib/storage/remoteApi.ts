@@ -1,3 +1,4 @@
+import type { PracticeEventMode } from '../../../shared/spacedRepetition.ts';
 import type {
   ExplainVerdict,
   GeminiVoice,
@@ -265,7 +266,7 @@ export async function remoteUpdateProgress(
   config: RemoteClientConfig,
   id: string,
   progress: WordProgressInput,
-  event?: { mode: 'spelling' | 'meaning' | 'explain'; outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict }
+  event?: { mode: PracticeEventMode; outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict }
 ): Promise<{ word: WordEntry; previewOnly?: boolean }> {
   const res = await remoteFetch(config, `/api/words/${encodeURIComponent(id)}/progress`, {
     method: 'PATCH',
@@ -287,7 +288,7 @@ export async function remoteDeleteWord(
 export async function remoteFlagUserWord(
   config: RemoteClientConfig,
   id: string,
-  options?: { mode?: 'spelling' | 'meaning' | 'explain'; reason?: string }
+  options?: { mode?: PracticeEventMode; reason?: string }
 ): Promise<{ word: WordEntry; commonFlagged?: boolean; previewOnly?: boolean }> {
   const res = await remoteFetch(config, `/api/words/${encodeURIComponent(id)}/flag`, {
     method: 'POST',

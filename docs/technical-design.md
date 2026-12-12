@@ -67,6 +67,7 @@ flowchart LR
 │   ├── lib/
 │   │   ├── audio.ts            # iPadOS-safe AudioContext playback, 2-tier caching, browser fallback
 │   │   ├── bulkImport.ts       # Bulk list parser/normaliser & 2-retry helper
+│   │   ├── clozeOptions.ts     # Cloze sentence picker & 4-word distractor builder
 │   │   ├── diff.ts             # Levenshtein spelling diff & sentence masking
 │   │   ├── meaningOptions.ts   # 4-choice Meaning option builder (unmastered peers + distractors)
 │   │   ├── recorder.ts         # MediaRecorder + Web Audio analyser mic capture (30s auto-stop)
@@ -78,7 +79,7 @@ flowchart LR
 │   │       ├── directGemini.ts # Direct browser -> Gemini calls with localStorage ai-limits enforcement
 │   │       ├── indexedDb.ts    # IndexedDB wrapper (words store + audio_cache store)
 │   │       └── session.ts      # localStorage persistence for signed Bearer token & adminBackup
-│   └── components/             # UI components (Header, HomeDashboard, Spelling/Meaning/Explain,
+│   └── components/             # UI components (Header, HomeDashboard, Spelling/Meaning/Cloze/Explain,
 │                               # CustomKeyboard, WordLibrary, WordEditorDialog, AddByTagDialog,
 │                               # StatsView, AdminDashboard, AdminBulkAddDialog, AuthScreen,
 │                               # SettingsDialog, SessionSummary, ModalDialog)

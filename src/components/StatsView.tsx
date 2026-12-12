@@ -1,3 +1,4 @@
+import { formatPracticeModeLabel } from '../lib/spacedRepetition.ts';
 import type { UserStats } from '../types/word.ts';
 
 interface StatsViewProps {
@@ -62,7 +63,7 @@ export function StatsView({ title, subtitle, stats, onBack }: StatsViewProps) {
         </div>
       </div>
 
-      <div className="form-grid-2" style={{ alignItems: 'stretch' }}>
+      <div className="stats-panels-grid">
         <section className="card">
           <h2 style={{ margin: '0 0 12px', fontSize: '1.05rem' }}>Mastery Breakdown</h2>
           <table className="stats-table">
@@ -173,8 +174,8 @@ export function StatsView({ title, subtitle, stats, onBack }: StatsViewProps) {
                     <strong style={{ fontFamily: 'var(--font-serif)', fontSize: '1.05rem' }}>
                       {ev.word}
                     </strong>
-                    <span className="field-hint" style={{ marginLeft: 10, textTransform: 'capitalize' }}>
-                      {ev.mode}
+                    <span className="field-hint" style={{ marginLeft: 10 }}>
+                      {formatPracticeModeLabel(ev.mode)}
                     </span>
                     <span className="field-hint" style={{ marginLeft: 10 }}>
                       {new Date(ev.createdAt).toLocaleString('en-GB', {

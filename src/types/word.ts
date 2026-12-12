@@ -1,4 +1,5 @@
 import type { SessionRole } from '../../shared/auth.ts';
+import type { PracticeEventMode } from '../../shared/spacedRepetition.ts';
 import type {
   ExplainVerdict,
   GeminiVoice,
@@ -6,7 +7,7 @@ import type {
   WordProgressInput,
 } from '../../shared/validation.ts';
 
-export type PracticeMode = 'spelling' | 'meaning' | 'explain' | 'mixed';
+export type PracticeMode = PracticeEventMode | 'mixed';
 export type BackendMode = 'local-browser' | 'remote-server';
 export type ThemeName = 'paper' | 'crisp' | 'evening';
 export type KeyboardLayout = 'qwerty' | 'abc';
@@ -78,7 +79,7 @@ export interface CommonWordEntry {
 export interface PracticeEventRecord {
   id: string;
   word: string;
-  mode: 'spelling' | 'meaning' | 'explain';
+  mode: PracticeEventMode;
   outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict;
   createdAt: string;
 }
@@ -148,13 +149,13 @@ export interface AppSettings {
 
 export interface SessionCard {
   word: WordEntry;
-  mode: 'spelling' | 'meaning' | 'explain';
+  mode: PracticeEventMode;
 }
 
 export interface SessionResultItem {
   wordId: string;
   word: string;
-  mode: 'spelling' | 'meaning' | 'explain';
+  mode: PracticeEventMode;
   outcome: 'correct' | 'hinted' | 'incorrect' | ExplainVerdict;
   detail?: string;
 }

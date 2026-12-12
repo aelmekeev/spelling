@@ -370,4 +370,58 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     // Server advances authoritative DB state from box 1 -> 2, attempts 1 -> 2
     expect(second.data.word.progress.spelling).toMatchObject({ box: 2, attempts: 2, streak: 2 });
   });
+
+  it('handles cloze_choice (Box 2 meaning cap) and cloze_spelling (dual uncapped mastery) server-side and rolls into stats', async () => {
+    const h = makeHarness();
+    const student = await h.registerUser('maya', '48291');
+    const token = student.data.token!;
+
+    const w1 = await h.json<{ word: { id: string } }>('/api/words', {
+      method: 'POST',
+      token,
+      body: sampleWordPayload('benevolent'),
+    });
+    const id1 = w1.data.word.id;
+
+    // 3x cloze_choice correct -> meaning caps at Box 2 (Familiar), never reaches Box 3
+    let box = 0;
+    for (let i = 0; i < 3; i++) {
+      const res = await h.json<{ word: { progress: { meaning: { box: number } } } }>(
+        `/api/words/${id1}/progress`,
+        {
+          method: 'PATCH',
+          token,
+          body: { event: { mode: 'cloze_choice', outcome: 'correct' } },
+        }
+      );
+      expect(res.status).toBe(200);
+      box = res.data.word.progress.meaning.box;
+    }
+    expect(box).toBe(2);
+
+    // 1x cloze_spelling correct -> advances spelling (0 -> 1) AND promotes meaning past cap (2 -> 3)
+    const clozeSpell = await h.json<{
+      word: { progress: { spelling: { box: number }; meaning: { box: number } } };
+    }>(`/api/words/${id1}/progress`, {
+      method: 'PATCH',
+      token,
+      body: { event: { mode: 'cloze_spelling', outcome: 'correct' } },
+    });
+    expect(clozeSpell.status).toBe(200);
+    expect(clozeSpell.data.word.progress.spelling.box).toBe(1);
+    expect(clozeSpell.data.word.progress.meaning.box).toBe(3);
+
+    // /api/stats rolls cloze_choice into byMode.meaning and cloze_spelling into byMode.spelling
+    const stats = await h.json<{
+      stats: {
+        byMode: {
+          spelling: { attempts: number; confident: number };
+          meaning: { attempts: number; confident: number };
+        };
+      };
+    }>('/api/stats', { token });
+    expect(stats.status).toBe(200);
+    expect(stats.data.stats.byMode.meaning).toMatchObject({ attempts: 3, confident: 3 });
+    expect(stats.data.stats.byMode.spelling).toMatchObject({ attempts: 1, confident: 1 });
+  });
 });
