@@ -1,4 +1,3 @@
-import { computeUserStats } from '../../../shared/stats.ts';
 import {
   defaultWordProgress,
   LIMITS,
@@ -7,12 +6,16 @@ import {
   validateProgress,
   validateWordPayload,
 } from '../../../shared/validation.ts';
-import { rowToCommonWord, rowToStatsEvent, rowToUserWord } from '../dbHelpers.ts';
+import {
+  buildSyncCommonWordTagsStatements,
+  loadUserStatsFromD1,
+  rowToCommonWord,
+  rowToUserWord,
+} from '../dbHelpers.ts';
 import { generateId, jsonResponse, readBoundedJson } from '../http.ts';
 import type {
   AuthedRequestContext,
   CommonWordRow,
-  PracticeEventRow,
   UserWordRow,
 } from '../types.ts';
 
@@ -26,27 +29,8 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
     if (session.role === 'admin') {
       return jsonResponse({ error: 'Use /api/admin/users/:id/stats as Admin.' }, 400, origin, allowedOrigins);
     }
-    const [wordsRes, eventsRes] = await Promise.all([
-      env.DB.prepare('SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC')
-        .bind(session.sub)
-        .all<UserWordRow>(),
-      env.DB.prepare(
-        'SELECT * FROM practice_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 500'
-      )
-        .bind(session.sub)
-        .all<PracticeEventRow>(),
-    ]);
-    return jsonResponse(
-      {
-        stats: computeUserStats(
-          (wordsRes.results ?? []).map(rowToUserWord),
-          (eventsRes.results ?? []).map(rowToStatsEvent)
-        ),
-      },
-      200,
-      origin,
-      allowedOrigins
-    );
+    const stats = await loadUserStatsFromD1(env.DB, session.sub);
+    return jsonResponse({ stats }, 200, origin, allowedOrigins);
   }
 
   if (!pathname.startsWith('/api/words')) return null;
@@ -89,8 +73,14 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
 
     const [commonRes, existingRes] = await Promise.all([
       env.DB.prepare(
-        'SELECT * FROM common_words ORDER BY curated_by_admin DESC, flagged ASC, updated_at DESC LIMIT 2000'
-      ).all<CommonWordRow>(),
+        `SELECT cw.*
+         FROM common_word_tags cwt
+         JOIN common_words cw ON cw.id = cwt.common_word_id
+         WHERE cwt.tag_lower = ?
+         ORDER BY cw.curated_by_admin DESC, cw.flagged ASC, cw.updated_at DESC`
+      )
+        .bind(tagLower)
+        .all<CommonWordRow>(),
       env.DB.prepare('SELECT * FROM user_words WHERE user_id = ?')
         .bind(session.sub)
         .all<UserWordRow>(),
@@ -298,15 +288,15 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         linkedCommonId = existingCommon.id;
       } else {
         linkedCommonId = generateId('cw');
-        await env.DB.prepare(
-          `INSERT INTO common_words (
-            id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
-            example_sentences_json, distractors_json, synonyms_json, antonyms_json,
-            spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
-            flagged_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
-        )
-          .bind(
+        await env.DB.batch([
+          env.DB.prepare(
+            `INSERT INTO common_words (
+              id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
+              example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+              spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+              flagged_at, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, '', '', NULL, ?, ?)`
+          ).bind(
             linkedCommonId,
             validated.value.word,
             validated.value.word.toLowerCase(),
@@ -323,8 +313,9 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
             session.username,
             now,
             now
-          )
-          .run();
+          ),
+          ...buildSyncCommonWordTagsStatements(env.DB, linkedCommonId, validated.value.tags),
+        ]);
       }
     }
 

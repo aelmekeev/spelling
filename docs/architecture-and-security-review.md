@@ -10,7 +10,6 @@ The sections below highlight the remaining security, scalability, operational, a
 
 | Priority | Category | Concern | Location(s) |
 | :---: | :--- | :--- | :--- |
-| **Medium** | Correctness / Scale | Stats truncate at 500 recent `practice_events`; tag endpoints scan up to 2,000 `common_words` rows & parse `tags_json` in JS | `worker/src/routes/words.ts`, `worker/src/routes/admin.ts`, `worker/src/routes/commonWords.ts` |
 | **Medium** | Operations / Migrations | Cloudflare D1 schema (`worker/schema.sql`) has no versioned migration files (`worker/migrations/*.sql`) | `worker/schema.sql`, `worker/wrangler.toml` |
 | **Medium** | Testing | Unit tests cover pure `shared/` and `src/lib/` logic only — zero HTTP integration tests for Worker routes and zero UI tests | `tests/core.test.ts` |
 | **Low** | Data Integrity | `common_words` lacks a `UNIQUE(word_lower)` constraint; `POST /api/words` does not enforce `maxWordsTotal` or per-user word uniqueness on the server | `worker/schema.sql`, `worker/src/routes/words.ts` |
@@ -32,30 +31,20 @@ The sections below highlight the remaining security, scalability, operational, a
 
 ## 2. Performance, Data Integrity & Scalability Concerns
 
-### 2.1 `practice_events` 500-Row Cap Truncates Statistics Over Time (Medium)
-- **Current behaviour**: `GET /api/stats` and `GET /api/admin/users/:id/stats` fetch `SELECT * FROM practice_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 500` and compute `attempts7d`, `attempts30d`, and `byMode` totals from those 500 rows.
-- **Impact**: A student doing 20 cards/day reaches 500 rows in **25 days**, after which `attempts30d` and all-time `byMode` counts silently undercount.
-- **Fix**: Compute `attempts7d`, `attempts30d`, and `byMode` totals directly in D1 SQL (`COUNT(*)` with `GROUP BY mode, outcome`), and fetch only `LIMIT 25` rows for `recentEvents`.
-
-### 2.2 Full Table Scans & 2,000-Row Ceiling on Tag Queries (Medium)
-- **Current behaviour**: `GET /api/common-words/tags`, `GET /api/common-words/by-tag`, and `POST /api/words/bulk-from-tag` scan up to 2,000 rows from `common_words` and parse `tags_json` in JavaScript.
-- **Impact**: Fast at a few hundred words, but above 2,000 entries words/tags silently truncate and every tag request reads thousands of D1 rows.
-- **Fix**: Normalize into a `common_word_tags(common_word_id TEXT, tag TEXT, tag_lower TEXT)` table indexed on `tag_lower`, or query with SQLite `json_each(tags_json)`.
-
-### 2.3 Ad-Hoc D1 Schema Changes (Medium)
+### 2.1 Ad-Hoc D1 Schema Changes (Medium)
 - **Current behaviour**: `worker/schema.sql` contains full `CREATE TABLE IF NOT EXISTS` definitions with no versioned migration files.
 - **Risk**: Adding columns later requires manually running `ALTER TABLE` against remote D1 before deploying Worker changes.
 - **Fix**: Adopt Wrangler's built-in `worker/migrations/0001_initial.sql`, `0002_...sql` flow (`npx wrangler d1 migrations apply`).
 
-### 2.4 Missing Uniqueness & Quota Guards on Writes (Low)
+### 2.2 Missing Uniqueness & Quota Guards on Writes (Low)
 - `common_words` has no `UNIQUE(word_lower)` constraint, so concurrent saves or Admin re-adding an existing word can create duplicate entries.
 - `user_words` has no `UNIQUE(user_id, LOWER(word))` constraint, so direct API calls can insert duplicate words for the same user.
 - `POST /api/words` and `POST /api/words/bulk-from-tag` do not check `LIMITS.maxWordsTotal` (2,000) before inserting.
 
-### 2.5 N+1 Queries on `GET /api/admin/users` (Low)
+### 2.3 N+1 Queries on `GET /api/admin/users` (Low)
 - `worker/src/routes/admin.ts` runs 2 D1 queries per user inside `Promise.all`. Fine for small family usage (< 20 users); if expanding to larger groups, replace with a single SQL aggregation query.
 
-### 2.6 Client-Side Progress Authority (Low)
+### 2.4 Client-Side Progress Authority (Low)
 - `PATCH /api/words/:id/progress` validates and stores the client-computed `progress` object. Computing the next Leitner box server-side from `(mode, outcome)` would prevent stale overwrites if a student practices on two devices simultaneously.
 
 ---
@@ -84,6 +73,5 @@ The sections below highlight the remaining security, scalability, operational, a
 1. **Make `checkAiRateLimit` atomic** in `worker/src/limits.ts`.
 
 ### Medium-Term Improvements
-1. **Fix `GET /api/stats` 500-event cap** via SQL `GROUP BY mode, outcome` aggregation.
-2. **Add Worker route integration tests** (using Vitest + Miniflare or mocked D1/R2) covering Auth, IDOR, Admin Preview read-only enforcement, and Bulk Add.
-3. **Adopt Wrangler D1 migrations** (`worker/migrations/`) and normalize `common_word_tags` before the common database approaches 1,500+ words.
+1. **Add Worker route integration tests** (using Vitest + Miniflare or mocked D1/R2) covering Auth, IDOR, Admin Preview read-only enforcement, and Bulk Add.
+2. **Adopt Wrangler D1 migrations** (`worker/migrations/`).

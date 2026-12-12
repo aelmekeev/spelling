@@ -112,6 +112,7 @@ Defined in [`worker/schema.sql`](../worker/schema.sql):
 | :--- | :--- | :--- |
 | `users` | Registered student accounts (Admin is NOT stored here) | `id` (PK), `username`, `username_lower` (UNIQUE), `pin_salt`, `pin_hash`, `token_version`, `created_at`, `last_login_at`. Index on `created_at DESC`. |
 | `common_words` | Shared dictionary curated by Admin & contributed by students | `id` (PK), `word`, `word_lower`, `part_of_speech`, `syllables`, `definition`, `definitions_json`, `example_sentences_json`, `distractors_json`, `synonyms_json`, `antonyms_json`, `spelling_tip`, `tags_json`, `curated_by_admin`, `created_by`, `flagged`, `flag_reason`, `flagged_by`, `flagged_at`, `audio_version`, timestamps. Index: `(word_lower, curated_by_admin DESC, flagged ASC, updated_at DESC)`. |
+| `common_word_tags` | Indexed normalized tag mapping for `common_words` | `(common_word_id, tag_lower)` (PK), `tag`, FK → `common_words(id)` CASCADE. Index: `idx_common_word_tags_lower (tag_lower, common_word_id)`. |
 | `user_words` | Per-user personal word cards & Leitner progress | `id` (PK), `user_id` (FK → `users` CASCADE), `common_word_id`, word fields + `definitions_json`, `tags_json`, `progress_json`, `flagged`, `flagged_at`, timestamps. Index: `(user_id, created_at DESC)`. |
 | `practice_events` | Append-only history of completed practice cards | `id` (PK), `user_id` (FK → `users` CASCADE), `user_word_id`, `word`, `mode`, `outcome`, `created_at`. Index: `(user_id, created_at DESC)`. |
 | `auth_attempts` | Persistent login brute-force counters (15-min window) | `bucket_key` (PK), `failures`, `window_start`. |
@@ -171,14 +172,14 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 | `POST /api/words/:id/flag` | User (dry-run in Preview) | Flags the student's word (`flagged = 1`) and also flags the linked `common_words` entry for Admin review. |
 | `POST /api/words/:id/unflag` | User (dry-run in Preview) | Clears `flagged = 0` on the student's word. |
 | `POST /api/words/bulk-from-tag` | User (dry-run in Preview) | Copies all `common_words` with a given tag into `user_words`, and appends the tag onto already-owned words without touching `progress_json`. |
-| `GET /api/stats` | User / Preview | Computes mastery breakdown, 7d/30d counts, per-mode outcomes, top 12 tricky words, and last 25 events via `shared/stats.ts`. |
+| `GET /api/stats` | User / Preview | Computes mastery breakdown, exact 7d/30d and all-time per-mode SQL aggregates (no event cap), top 12 tricky words, and last 25 events via `loadUserStatsFromD1` + `shared/stats.ts`. |
 
 ### Shared Common Word Database (`worker/src/routes/commonWords.ts`)
 | Method & Path | Access | Description |
 | :--- | :--- | :--- |
 | `GET /api/common-words/lookup?word=…` | Auth | Returns best match (`curated_by_admin DESC, flagged ASC, updated_at DESC`). |
-| `GET /api/common-words/tags` | Auth | Returns all tags in `common_words` with `totalCount` and `alreadyInUserList`. |
-| `GET /api/common-words/by-tag?tag=…` | Auth | Returns deduplicated common words matching `tag` for Bulk Add preview. |
+| `GET /api/common-words/tags` | Auth | Aggregates tags directly via the indexed `common_word_tags` table with `totalCount` and `alreadyInUserList`. |
+| `GET /api/common-words/by-tag?tag=…` | Auth | Queries `common_word_tags` by `tag_lower` to return deduplicated common words matching `tag` for Bulk Add preview. |
 | `POST /api/common-words/:id/flag` | Auth (dry-run in Preview) | Marks a common word `flagged = 1` with reason & reporter username. |
 | `GET /api/common-words` | Admin | Lists up to 2,000 common words (flagged first, then newest). |
 | `POST /api/common-words` | Admin | Creates an Admin-curated common word. |

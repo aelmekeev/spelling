@@ -44,10 +44,22 @@ export interface ComputedUserStats {
   }>;
 }
 
-export function computeUserStats(
+export interface ModeOutcomeCount {
+  mode: string;
+  outcome: string;
+  count: number;
+}
+
+export interface StatsEventAggregates {
+  attempts7d: number;
+  attempts30d: number;
+  modeOutcomes: ModeOutcomeCount[];
+}
+
+export function buildUserStatsFromAggregates(
   words: StatsWordLike[],
-  events: StatsPracticeEvent[],
-  nowMs = Date.now()
+  aggregates: StatsEventAggregates,
+  recentEvents: StatsPracticeEvent[]
 ): ComputedUserStats {
   const mastery = {
     spelling: { new: 0, learning: 0, familiar: 0, mastered: 0 },
@@ -87,44 +99,36 @@ export function computeUserStats(
     return missB - missA;
   });
 
-  const cutoff7d = nowMs - 7 * 24 * 60 * 60 * 1000;
-  const cutoff30d = nowMs - 30 * 24 * 60 * 60 * 1000;
-  let attempts7d = 0;
-  let attempts30d = 0;
-
   const byMode: ComputedUserStats['byMode'] = {
     spelling: { attempts: 0, confident: 0, hinted: 0, missed: 0 },
     meaning: { attempts: 0, confident: 0, hinted: 0, missed: 0 },
     explain: { attempts: 0, spotOn: 0, almost: 0, notQuite: 0 },
   };
 
-  for (const ev of events) {
-    const ts = Date.parse(ev.createdAt);
-    if (!Number.isNaN(ts)) {
-      if (ts >= cutoff7d) attempts7d += 1;
-      if (ts >= cutoff30d) attempts30d += 1;
-    }
-    if (ev.mode === 'spelling' || ev.mode === 'meaning') {
-      byMode[ev.mode].attempts += 1;
-      if (ev.outcome === 'correct') byMode[ev.mode].confident += 1;
-      else if (ev.outcome === 'hinted') byMode[ev.mode].hinted += 1;
-      else byMode[ev.mode].missed += 1;
-    } else if (ev.mode === 'explain') {
-      byMode.explain.attempts += 1;
-      if (ev.outcome === 'spot_on') byMode.explain.spotOn += 1;
-      else if (ev.outcome === 'almost') byMode.explain.almost += 1;
-      else byMode.explain.notQuite += 1;
+  for (const row of aggregates.modeOutcomes) {
+    const cnt = Math.max(0, Math.trunc(Number(row.count) || 0));
+    if (cnt === 0) continue;
+    if (row.mode === 'spelling' || row.mode === 'meaning') {
+      byMode[row.mode].attempts += cnt;
+      if (row.outcome === 'correct') byMode[row.mode].confident += cnt;
+      else if (row.outcome === 'hinted') byMode[row.mode].hinted += cnt;
+      else byMode[row.mode].missed += cnt;
+    } else if (row.mode === 'explain') {
+      byMode.explain.attempts += cnt;
+      if (row.outcome === 'spot_on') byMode.explain.spotOn += cnt;
+      else if (row.outcome === 'almost') byMode.explain.almost += cnt;
+      else byMode.explain.notQuite += cnt;
     }
   }
 
   return {
     totalWords: words.length,
     mastery,
-    attempts7d,
-    attempts30d,
+    attempts7d: Math.max(0, Math.trunc(Number(aggregates.attempts7d) || 0)),
+    attempts30d: Math.max(0, Math.trunc(Number(aggregates.attempts30d) || 0)),
     byMode,
     trickyWords: trickyWords.slice(0, 12),
-    recentEvents: events.slice(0, 25).map((ev) => ({
+    recentEvents: recentEvents.slice(0, 25).map((ev) => ({
       id: ev.id,
       word: ev.word,
       mode: ev.mode as 'spelling' | 'meaning' | 'explain',
@@ -132,4 +136,37 @@ export function computeUserStats(
       createdAt: ev.createdAt,
     })),
   };
+}
+
+export function computeUserStats(
+  words: StatsWordLike[],
+  events: StatsPracticeEvent[],
+  nowMs = Date.now()
+): ComputedUserStats {
+  const cutoff7d = nowMs - 7 * 24 * 60 * 60 * 1000;
+  const cutoff30d = nowMs - 30 * 24 * 60 * 60 * 1000;
+  let attempts7d = 0;
+  let attempts30d = 0;
+
+  const counts = new Map<string, ModeOutcomeCount>();
+  for (const ev of events) {
+    const ts = Date.parse(ev.createdAt);
+    if (!Number.isNaN(ts)) {
+      if (ts >= cutoff7d) attempts7d += 1;
+      if (ts >= cutoff30d) attempts30d += 1;
+    }
+    const key = `${ev.mode}\u0000${ev.outcome}`;
+    const existing = counts.get(key);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(key, { mode: ev.mode, outcome: ev.outcome, count: 1 });
+    }
+  }
+
+  return buildUserStatsFromAggregates(
+    words,
+    { attempts7d, attempts30d, modeOutcomes: [...counts.values()] },
+    events
+  );
 }

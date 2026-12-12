@@ -5,7 +5,7 @@ import {
   validateWordPayload,
   validateWordText,
 } from '../../../shared/validation.ts';
-import { rowToCommonWord, safeParse } from '../dbHelpers.ts';
+import { buildSyncCommonWordTagsStatements, rowToCommonWord } from '../dbHelpers.ts';
 import { generateId, jsonResponse, readBoundedJson } from '../http.ts';
 import type { AuthedRequestContext, CommonWordRow } from '../types.ts';
 
@@ -30,65 +30,65 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
     return jsonResponse({ match: row ? rowToCommonWord(row) : null }, 200, origin, allowedOrigins);
   }
 
-  // List tags available in the common word database
+  // List tags available in the common word database via indexed common_word_tags table
   if (pathname === '/api/common-words/tags' && request.method === 'GET') {
-    const allCommon = await env.DB.prepare(
-      'SELECT word_lower, tags_json FROM common_words'
-    ).all<{ word_lower: string; tags_json: string }>();
+    const res =
+      session.role === 'admin'
+        ? await env.DB.prepare(
+            `SELECT
+               MIN(cwt.tag) AS tag,
+               COUNT(DISTINCT cw.word_lower) AS total_count,
+               0 AS already_count
+             FROM common_word_tags cwt
+             JOIN common_words cw ON cw.id = cwt.common_word_id
+             GROUP BY cwt.tag_lower
+             ORDER BY tag COLLATE NOCASE ASC`
+          ).all<{ tag: string; total_count: number; already_count: number }>()
+        : await env.DB.prepare(
+            `SELECT
+               MIN(cwt.tag) AS tag,
+               COUNT(DISTINCT cw.word_lower) AS total_count,
+               COUNT(DISTINCT CASE WHEN uw.word_lower IS NOT NULL THEN cw.word_lower END) AS already_count
+             FROM common_word_tags cwt
+             JOIN common_words cw ON cw.id = cwt.common_word_id
+             LEFT JOIN (
+               SELECT DISTINCT LOWER(TRIM(word)) AS word_lower
+               FROM user_words
+               WHERE user_id = ?
+             ) uw ON uw.word_lower = cw.word_lower
+             GROUP BY cwt.tag_lower
+             ORDER BY tag COLLATE NOCASE ASC`
+          )
+            .bind(session.sub)
+            .all<{ tag: string; total_count: number; already_count: number }>();
 
-    const userWordSet = new Set<string>();
-    if (session.role !== 'admin') {
-      const uRes = await env.DB.prepare('SELECT word FROM user_words WHERE user_id = ?')
-        .bind(session.sub)
-        .all<{ word: string }>();
-      for (const u of uRes.results ?? []) {
-        userWordSet.add(u.word.trim().toLowerCase());
-      }
-    }
-
-    const tagMap = new Map<string, { tag: string; words: Set<string>; already: Set<string> }>();
-    for (const row of allCommon.results ?? []) {
-      const tags = safeParse<string[]>(row.tags_json ?? '[]', []);
-      for (const rawTag of tags) {
-        const clean = sanitizePlainText(rawTag, 32);
-        if (!clean) continue;
-        const key = clean.toLowerCase();
-        if (!tagMap.has(key)) {
-          tagMap.set(key, { tag: clean, words: new Set(), already: new Set() });
-        }
-        const bucket = tagMap.get(key)!;
-        bucket.words.add(row.word_lower);
-        if (userWordSet.has(row.word_lower)) {
-          bucket.already.add(row.word_lower);
-        }
-      }
-    }
-
-    const tags = [...tagMap.values()]
-      .map((b) => ({
-        tag: b.tag,
-        totalCount: b.words.size,
-        alreadyInUserList: b.already.size,
-      }))
-      .sort((a, b) => a.tag.localeCompare(b.tag));
+    const tags = (res.results ?? []).map((row) => ({
+      tag: row.tag,
+      totalCount: Number(row.total_count ?? 0),
+      alreadyInUserList: Number(row.already_count ?? 0),
+    }));
     return jsonResponse({ tags }, 200, origin, allowedOrigins);
   }
 
-  // Preview common words for a tag
+  // Preview common words for a tag via indexed common_word_tags lookup
   if (pathname === '/api/common-words/by-tag' && request.method === 'GET') {
     const tagQuery = sanitizePlainText(url.searchParams.get('tag') ?? '', 32).toLowerCase();
     if (!tagQuery) return jsonResponse({ words: [] }, 200, origin, allowedOrigins);
     const res = await env.DB.prepare(
-      'SELECT * FROM common_words ORDER BY curated_by_admin DESC, flagged ASC, word_lower ASC LIMIT 2000'
-    ).all<CommonWordRow>();
+      `SELECT cw.*
+       FROM common_word_tags cwt
+       JOIN common_words cw ON cw.id = cwt.common_word_id
+       WHERE cwt.tag_lower = ?
+       ORDER BY cw.curated_by_admin DESC, cw.flagged ASC, cw.word_lower ASC`
+    )
+      .bind(tagQuery)
+      .all<CommonWordRow>();
     const seen = new Set<string>();
     const matched: ReturnType<typeof rowToCommonWord>[] = [];
     for (const r of res.results ?? []) {
-      const cw = rowToCommonWord(r);
-      if (!cw.tags.some((t) => t.toLowerCase() === tagQuery)) continue;
       if (seen.has(r.word_lower)) continue;
       seen.add(r.word_lower);
-      matched.push(cw);
+      matched.push(rowToCommonWord(r));
     }
     return jsonResponse({ words: matched }, 200, origin, allowedOrigins);
   }
@@ -144,15 +144,15 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
 
     const now = new Date().toISOString();
     const id = generateId('cw');
-    await env.DB.prepare(
-      `INSERT INTO common_words (
-        id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
-        example_sentences_json, distractors_json, synonyms_json, antonyms_json,
-        spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
-        flagged_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
-    )
-      .bind(
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO common_words (
+          id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
+          example_sentences_json, distractors_json, synonyms_json, antonyms_json,
+          spelling_tip, tags_json, curated_by_admin, created_by, flagged, flag_reason, flagged_by,
+          flagged_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 0, '', '', NULL, ?, ?)`
+      ).bind(
         id,
         validated.value.word,
         validated.value.word.toLowerCase(),
@@ -169,8 +169,9 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
         session.username,
         now,
         now
-      )
-      .run();
+      ),
+      ...buildSyncCommonWordTagsStatements(env.DB, id, validated.value.tags),
+    ]);
     const created = await env.DB.prepare('SELECT * FROM common_words WHERE id = ?')
       .bind(id)
       .first<CommonWordRow>();
@@ -220,6 +221,7 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
       if ((res.meta?.changes ?? 0) === 0) {
         return jsonResponse({ error: 'Common word not found.' }, 404, origin, allowedOrigins);
       }
+      await env.DB.batch(buildSyncCommonWordTagsStatements(env.DB, id, validated.value.tags));
       const updated = await env.DB.prepare('SELECT * FROM common_words WHERE id = ?')
         .bind(id)
         .first<CommonWordRow>();
@@ -227,7 +229,10 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
     }
 
     if (request.method === 'DELETE') {
-      await env.DB.prepare('DELETE FROM common_words WHERE id = ?').bind(id).run();
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM common_word_tags WHERE common_word_id = ?').bind(id),
+        env.DB.prepare('DELETE FROM common_words WHERE id = ?').bind(id),
+      ]);
       return jsonResponse({ deleted: true }, 200, origin, allowedOrigins);
     }
   }

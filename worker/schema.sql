@@ -37,6 +37,16 @@ CREATE TABLE IF NOT EXISTS common_words (
 CREATE INDEX IF NOT EXISTS idx_common_words_lookup
   ON common_words (word_lower, curated_by_admin DESC, flagged ASC, updated_at DESC);
 
+CREATE TABLE IF NOT EXISTS common_word_tags (
+  common_word_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  tag_lower TEXT NOT NULL,
+  PRIMARY KEY (common_word_id, tag_lower),
+  FOREIGN KEY (common_word_id) REFERENCES common_words(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_common_word_tags_lower
+  ON common_word_tags (tag_lower, common_word_id);
+
 CREATE TABLE IF NOT EXISTS user_words (
   id TEXT PRIMARY KEY NOT NULL,
   user_id TEXT NOT NULL,

@@ -1,14 +1,12 @@
 import { hashPin, signSessionToken, validateFiveDigitPin } from '../../../shared/auth.ts';
-import { computeUserStats } from '../../../shared/stats.ts';
 import { validateId } from '../../../shared/validation.ts';
 import {
   countSignupsTodayUtc,
-  rowToStatsEvent,
-  rowToUserWord,
+  loadUserStatsFromD1,
   safeParse,
 } from '../dbHelpers.ts';
 import { jsonResponse, readBoundedJson } from '../http.ts';
-import type { AuthedRequestContext, PracticeEventRow, UserWordRow } from '../types.ts';
+import type { AuthedRequestContext } from '../types.ts';
 
 export async function handleAdminRoutes(ctx: AuthedRequestContext): Promise<Response | null> {
   const { request, env, pathname, origin, allowedOrigins, limits, sessionSecret, session } = ctx;
@@ -92,16 +90,7 @@ export async function handleAdminRoutes(ctx: AuthedRequestContext): Promise<Resp
       .first<{ id: string; username: string; created_at: string; last_login_at: string | null }>();
     if (!userRow) return jsonResponse({ error: 'User not found.' }, 404, origin, allowedOrigins);
 
-    const [wordsRes, eventsRes] = await Promise.all([
-      env.DB.prepare('SELECT * FROM user_words WHERE user_id = ? ORDER BY created_at DESC')
-        .bind(uid)
-        .all<UserWordRow>(),
-      env.DB.prepare(
-        'SELECT * FROM practice_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 500'
-      )
-        .bind(uid)
-        .all<PracticeEventRow>(),
-    ]);
+    const stats = await loadUserStatsFromD1(env.DB, uid);
 
     return jsonResponse(
       {
@@ -111,10 +100,7 @@ export async function handleAdminRoutes(ctx: AuthedRequestContext): Promise<Resp
           createdAt: userRow.created_at,
           lastLoginAt: userRow.last_login_at || undefined,
         },
-        stats: computeUserStats(
-          (wordsRes.results ?? []).map(rowToUserWord),
-          (eventsRes.results ?? []).map(rowToStatsEvent)
-        ),
+        stats,
       },
       200,
       origin,
