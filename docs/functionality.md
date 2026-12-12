@@ -44,7 +44,8 @@
   - **Meaning**: Pick the right definition from 4 choices.
   - **Cloze Choice**: Pick the word that fits the blanked sentence.
   - **Cloze Spelling**: Recall and spell the missing word from a blanked sentence + meaning clue.
-  - **Mixed**: Blends Spelling, Meaning, Cloze Choice, and Cloze Spelling based on what's due.
+  - **Synonyms & Antonyms**: Pick the word closest in meaning or opposite in meaning.
+  - **Mixed**: Blends all non-Beta modes (Spelling, Meaning, Cloze Choice, Cloze Spelling, Synonyms & Antonyms) based on what's due.
   - **Explain** *(Beta)*: Explain aloud in your own words.
 - **Session controls**:
   - **Session length**: 5, 8, 10, or 15 words (defaults to user's saved preference).
@@ -89,7 +90,12 @@
 - Optional hints (*First letter*, *Syllable count*, *Hear word (hint)*) mark the attempt as `hinted`.
 - **Progress**: Unhinted correct advances **both** `spelling` and `meaning` uncapped up to Box 4 (`Mastered`); hinted/incorrect updates `spelling` only without penalising `meaning` for a spelling typo. Attempts roll into **Spelling** accuracy on the Stats tab.
 
-### 4.5 Explain Aloud Mode — Beta (`ExplainPractice.tsx` + `recorder.ts`)
+### 4.5 Synonyms & Antonyms Mode (`SynonymAntonymPractice.tsx` + `synonymAntonymOptions.ts`)
+- Classic UK 11+ Verbal Reasoning drill asking either for the word **Closest in meaning (Synonym)** or **Opposite in meaning (Antonym)** with a distinct colour-coded prompt pill and 4 word options (`1`–`4` or `A`–`D`, `Enter` to advance).
+- Draws 1 correct answer from `word.synonyms` or `word.antonyms`, optionally includes 1 opposite-relation trap, excludes all alternate valid answers, and fills remaining slots from same-POS peer words (or built-in UK 11+ fallbacks).
+- **Progress**: Correct advances `meaning` by `+1` **capped at Box 2 (`Familiar`)** (never demoting words already at Box 3–4); incorrect resets `meaning` to Box 0. Attempts roll into **Meaning** accuracy on the Stats tab.
+
+### 4.6 Explain Aloud Mode — Beta (`ExplainPractice.tsx` + `recorder.ts`)
 - Tap-to-record voice capture (up to 30 seconds, with live mic level meter and **Cancel** button) requiring HTTPS or `localhost`.
 - Sends the audio clip + target word + reference definitions to Gemini native audio (`gemini-3.5-flash-lite`), which returns:
   - `transcript`
@@ -99,14 +105,14 @@
 - Audio is evaluated in memory and **discarded immediately** (never stored).
 - Student can **Try again** or click **Next word**.
 
-### 4.6 Flagging a Word During Practice (All Modes)
-- Every practice mode (`Spelling`, `Meaning`, `Cloze Choice`, `Cloze Spelling`, `Mixed`, `Explain`) displays a **Flag** icon button in the session top bar.
+### 4.7 Flagging a Word During Practice (All Modes)
+- Every practice mode (`Spelling`, `Meaning`, `Cloze Choice`, `Cloze Spelling`, `Synonyms & Antonyms`, `Mixed`, `Explain`) displays a **Flag** icon button in the session top bar.
 - Tapping it immediately:
   1. Flags the word on the student's notebook **and** flags the matching entry in the shared Common Word Database so Admin is alerted too.
   2. Skips to the next question without recording any result, progress change, or practice event for that word in the session.
   3. Excludes the flagged word from future practice sessions until edited & saved or unflagged on the **Words** tab.
 
-### 4.7 Session Summary (`SessionSummary.tsx`)
+### 4.8 Session Summary (`SessionSummary.tsx`)
 - Summarises cards completed, confident count, and words to revisit, with quick actions for **Practice again**, **Practice tricky words**, or **Back to home**.
 
 ---

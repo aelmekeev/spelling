@@ -108,7 +108,16 @@ describe('spaced repetition', () => {
     expect(afterMiss.meaning.box).toBe(3);
   });
 
-  it('mixes spelling, meaning, cloze_choice, and cloze_spelling (never explain) in Mixed sessions', () => {
+  it('mixes all 5 non-Beta modes (never explain) in Mixed sessions and caps synonym_antonym at Box 2', () => {
+    const t = new Date('2026-12-12T10:00:00.000Z');
+    let synProg = defaultWordProgress(t.toISOString());
+    synProg = updateWordProgressForMode(synProg, 'synonym_antonym', 'correct', t);
+    expect(synProg.meaning.box).toBe(1);
+    synProg = updateWordProgressForMode(synProg, 'synonym_antonym', 'correct', t);
+    expect(synProg.meaning.box).toBe(2);
+    synProg = updateWordProgressForMode(synProg, 'synonym_antonym', 'correct', t);
+    expect(synProg.meaning.box).toBe(2); // capped at Familiar
+
     const words = createStarterWords();
     const cards = buildPracticeSession({ words, mode: 'mixed', count: words.length });
     const modes = new Set(cards.map((c) => c.mode));
@@ -119,6 +128,7 @@ describe('spaced repetition', () => {
     expect(modes.has('meaning')).toBe(true);
     expect(modes.has('cloze_choice')).toBe(true);
     expect(modes.has('cloze_spelling')).toBe(true);
+    expect(modes.has('synonym_antonym')).toBe(true);
 
     // Cloze modes skip words without example sentences
     const noSentences = words.map((w, idx) => (idx === 0 ? { ...w, exampleSentences: [] } : w));
@@ -129,6 +139,18 @@ describe('spaced repetition', () => {
     });
     expect(clozeCards.length).toBe(words.length - 1);
     expect(clozeCards.some((c) => c.word.id === words[0].id)).toBe(false);
+
+    // Synonyms & Antonyms skips words without synonyms or antonyms
+    const noSynAnt = words.map((w, idx) =>
+      idx === 0 ? { ...w, synonyms: [], antonyms: [] } : w
+    );
+    const synAntCards = buildPracticeSession({
+      words: noSynAnt,
+      mode: 'synonym_antonym',
+      count: 10,
+    });
+    expect(synAntCards.length).toBe(words.length - 1);
+    expect(synAntCards.some((c) => c.word.id === words[0].id)).toBe(false);
   });
 
   it('detects brand-new words only when attempts are 0 across all tracks', () => {

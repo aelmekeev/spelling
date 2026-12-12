@@ -160,7 +160,11 @@ export function buildUserStatsFromAggregates(
       if (row.outcome === 'correct') byMode.spelling.confident += cnt;
       else if (row.outcome === 'hinted') byMode.spelling.hinted += cnt;
       else byMode.spelling.missed += cnt;
-    } else if (row.mode === 'meaning' || row.mode === 'cloze_choice') {
+    } else if (
+      row.mode === 'meaning' ||
+      row.mode === 'cloze_choice' ||
+      row.mode === 'synonym_antonym'
+    ) {
       byMode.meaning.attempts += cnt;
       if (row.outcome === 'correct') byMode.meaning.confident += cnt;
       else if (row.outcome === 'hinted') byMode.meaning.hinted += cnt;

@@ -383,15 +383,15 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     });
     const id1 = w1.data.word.id;
 
-    // 3x cloze_choice correct -> meaning caps at Box 2 (Familiar), never reaches Box 3
+    // 2x cloze_choice + 2x synonym_antonym correct -> meaning caps at Box 2 (Familiar), never reaches Box 3
     let box = 0;
-    for (let i = 0; i < 3; i++) {
+    for (const mode of ['cloze_choice', 'synonym_antonym', 'cloze_choice', 'synonym_antonym']) {
       const res = await h.json<{ word: { progress: { meaning: { box: number } } } }>(
         `/api/words/${id1}/progress`,
         {
           method: 'PATCH',
           token,
-          body: { event: { mode: 'cloze_choice', outcome: 'correct' } },
+          body: { event: { mode, outcome: 'correct' } },
         }
       );
       expect(res.status).toBe(200);
@@ -411,7 +411,7 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     expect(clozeSpell.data.word.progress.spelling.box).toBe(1);
     expect(clozeSpell.data.word.progress.meaning.box).toBe(3);
 
-    // /api/stats rolls cloze_choice into byMode.meaning, cloze_spelling into byMode.spelling, and returns 7-day dailyActivity
+    // /api/stats rolls cloze_choice & synonym_antonym into byMode.meaning, cloze_spelling into byMode.spelling, and returns 7-day dailyActivity
     const stats = await h.json<{
       stats: {
         dailyActivity: Array<{ date: string; count: number }>;
@@ -422,9 +422,9 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
       };
     }>('/api/stats', { token });
     expect(stats.status).toBe(200);
-    expect(stats.data.stats.byMode.meaning).toMatchObject({ attempts: 3, confident: 3 });
+    expect(stats.data.stats.byMode.meaning).toMatchObject({ attempts: 4, confident: 4 });
     expect(stats.data.stats.byMode.spelling).toMatchObject({ attempts: 1, confident: 1 });
     expect(stats.data.stats.dailyActivity.length).toBe(7);
-    expect(stats.data.stats.dailyActivity[6]?.count).toBe(4);
+    expect(stats.data.stats.dailyActivity[6]?.count).toBe(5);
   });
 });

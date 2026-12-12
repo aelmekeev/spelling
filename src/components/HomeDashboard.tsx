@@ -45,9 +45,14 @@ const MODE_OPTIONS: Array<{
     desc: 'Recall & spell the missing word.',
   },
   {
+    id: 'synonym_antonym',
+    title: 'Synonyms & Antonyms',
+    desc: 'Find the closest or opposite word.',
+  },
+  {
     id: 'mixed',
     title: 'Mixed',
-    desc: 'Spelling, meaning & cloze mix.',
+    desc: 'All practice modes combined.',
   },
   {
     id: 'explain',

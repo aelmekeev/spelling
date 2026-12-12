@@ -73,13 +73,14 @@ flowchart LR
 │   │   ├── recorder.ts         # MediaRecorder + Web Audio analyser mic capture (30s auto-stop)
 │   │   ├── spacedRepetition.ts # Leitner box progression & session card scheduler
 │   │   ├── starterWords.ts     # 6 built-in UK 11+ starter words
+│   │   ├── synonymAntonymOptions.ts # 11+ Verbal Reasoning synonym/antonym 4-choice builder
 │   │   └── storage/
 │   │       ├── adapter.ts      # Facade routing between remote-server and local-browser modes
 │   │       ├── remoteApi.ts    # Typed fetch client for the Cloudflare Worker API
 │   │       ├── directGemini.ts # Direct browser -> Gemini calls with localStorage ai-limits enforcement
 │   │       ├── indexedDb.ts    # IndexedDB wrapper (words store + audio_cache store)
 │   │       └── session.ts      # localStorage persistence for signed Bearer token & adminBackup
-│   └── components/             # UI components (Header, HomeDashboard, NewWordIntroCard, Spelling/Meaning/Cloze/Explain,
+│   └── components/             # UI components (Header, HomeDashboard, NewWordIntroCard, Spelling/Meaning/Cloze/SynonymAntonym/Explain,
 │                               # CustomKeyboard, WordLibrary, WordEditorDialog, AddByTagDialog,
 │                               # StatsView, StudyRhythmCard, AdminDashboard, AdminBulkAddDialog, AuthScreen,
 │                               # SettingsDialog, SessionSummary, ModalDialog)

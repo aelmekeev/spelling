@@ -16,7 +16,8 @@ export type PracticeEventMode =
   | 'meaning'
   | 'explain'
   | 'cloze_choice'
-  | 'cloze_spelling';
+  | 'cloze_spelling'
+  | 'synonym_antonym';
 export type PracticeEventOutcome = 'correct' | 'hinted' | 'incorrect' | ExplainVerdict;
 
 export function getTrackMasteryLabel(track: TrackProgressInput): MasteryLabel {
@@ -95,12 +96,12 @@ export function updateWordProgressForMode(
       meaning: updateTrackProgress(progress.meaning, mapped, now),
     };
   }
-  if (mode === 'cloze_choice') {
+  if (mode === 'cloze_choice' || mode === 'synonym_antonym') {
     const mapped =
       outcome === 'correct' || outcome === 'hinted' || outcome === 'incorrect'
         ? outcome
         : 'incorrect';
-    // Cloze Choice builds contextual meaning up to Familiar (box 2) but never promotes to Mastered (box 3+)
+    // Cloze Choice and Synonyms & Antonyms build meaning up to Familiar (box 2) without promoting to Mastered (box 3+)
     return {
       ...progress,
       meaning: updateTrackProgress(progress.meaning, mapped, now, 2),

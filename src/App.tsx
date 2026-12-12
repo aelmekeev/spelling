@@ -13,6 +13,7 @@ import { SessionSummary } from './components/SessionSummary.tsx';
 import { SettingsDialog } from './components/SettingsDialog.tsx';
 import { SpellingPractice } from './components/SpellingPractice.tsx';
 import { StatsView } from './components/StatsView.tsx';
+import { SynonymAntonymPractice } from './components/SynonymAntonymPractice.tsx';
 import { WordEditorDialog } from './components/WordEditorDialog.tsx';
 import { WordLibrary } from './components/WordLibrary.tsx';
 import { prewarmWordListAudio, stopSpeaking } from './lib/audio.ts';
@@ -329,7 +330,9 @@ export function App() {
             ? 'No matching words have an example sentence yet. Add example sentences in Words first.'
             : config.mode === 'cloze_spelling'
               ? 'No matching words have both a definition and an example sentence yet.'
-              : 'No words match those filters yet.'
+              : config.mode === 'synonym_antonym'
+                ? 'No matching words have synonyms or antonyms yet. Edit or auto-fill words in Words first.'
+                : 'No words match those filters yet.'
       );
       return;
     }
@@ -631,6 +634,14 @@ export function App() {
                 <ClozeSpellingPractice
                   key={`${currentCard.word.id}-${sessionIndex}`}
                   word={currentCard.word}
+                  settings={settings}
+                  onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
+                />
+              ) : currentCard.mode === 'synonym_antonym' ? (
+                <SynonymAntonymPractice
+                  key={`${currentCard.word.id}-${sessionIndex}`}
+                  word={currentCard.word}
+                  allWords={words}
                   settings={settings}
                   onComplete={(outcome, detail) => void handleCardComplete(outcome, detail)}
                 />

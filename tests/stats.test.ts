@@ -46,6 +46,7 @@ describe('aggregated user statistics', () => {
           { mode: 'meaning', outcome: 'correct', count: 600 },
           { mode: 'cloze_choice', outcome: 'correct', count: 25 },
           { mode: 'cloze_choice', outcome: 'incorrect', count: 5 },
+          { mode: 'synonym_antonym', outcome: 'correct', count: 10 },
           { mode: 'explain', outcome: 'spot_on', count: 40 },
           { mode: 'explain', outcome: 'almost', count: 15 },
         ],
@@ -62,8 +63,8 @@ describe('aggregated user statistics', () => {
       missed: 150,
     });
     expect(stats.byMode.meaning).toEqual({
-      attempts: 630,
-      confident: 625,
+      attempts: 640,
+      confident: 635,
       hinted: 0,
       missed: 5,
     });

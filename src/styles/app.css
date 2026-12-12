@@ -1379,6 +1379,30 @@ dialog.app-dialog::backdrop {
   gap: 10px;
 }
 
+.relation-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+
+.relation-pill-synonym {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+.relation-pill-antonym {
+  background: color-mix(in srgb, var(--warning, #b45309) 14%, transparent);
+  color: var(--warning, #b45309);
+  border-color: color-mix(in srgb, var(--warning, #b45309) 35%, transparent);
+}
+
 .intro-word-stack {
   display: flex;
   flex-direction: column;
