@@ -5,6 +5,7 @@ import {
   buildTtsPayload,
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_TTS_MODEL,
+  DEFAULT_GEMINI_TTS_VOICE,
   extractGeminiAudio,
   extractGeminiText,
 } from '../../../shared/geminiPrompts.ts';
@@ -18,6 +19,7 @@ import {
   validateId,
   validateTtsRequest,
   validateWordText,
+  type GeminiVoice,
 } from '../../../shared/validation.ts';
 import { base64ToBytes, parsePcmRateFromMime, pcm16ToWav } from '../../../shared/wav.ts';
 import { jsonResponse, readBoundedJson, securityHeaders, sha256Hex } from '../http.ts';
@@ -64,7 +66,22 @@ async function callGemini(apiKey: string, model: string, payload: unknown): Prom
   return await res.json();
 }
 
-async function ttsR2CacheKey(
+function resolveWorkerTtsVoice(raw?: string): GeminiVoice {
+  const trimmed = (raw ?? '').trim();
+  if ((GEMINI_VOICES as readonly string[]).includes(trimmed)) {
+    return trimmed as GeminiVoice;
+  }
+  return DEFAULT_GEMINI_TTS_VOICE;
+}
+
+/** Voice- and model-agnostic canonical R2 cache key so voice/model changes never invalidate cached audio. */
+async function ttsCanonicalR2Key(kind: 'word' | 'sentence', text: string): Promise<string> {
+  const hash = await sha256Hex(`v3:${kind}:${text.toLowerCase()}`);
+  return `tts/v3/${hash}.wav`;
+}
+
+/** Legacy v2 key retained for zero-cost read-through migration of previously cached R2 clips. */
+async function ttsLegacyV2R2Key(
   ttsModel: string,
   kind: 'word' | 'sentence',
   voice: string,
@@ -109,8 +126,8 @@ export async function handleAiRoutes(ctx: AuthedRequestContext): Promise<Respons
 
   if (request.method !== 'POST') return null;
 
-  // Admin-only TTS regeneration: purges R2 audio cache across all voices, generates fresh audio,
-  // and increments common_words.audio_version so all student devices auto-refresh local IndexedDB.
+  // Admin-only TTS regeneration: purges canonical v3 + legacy v2 R2 audio cache, generates fresh audio
+  // with the server's configured default voice/model, and bumps common_words.audio_version.
   if (pathname === '/api/ai/tts/regenerate') {
     if (session.role !== 'admin') {
       return jsonResponse({ error: 'Admin access required.' }, 403, origin, allowedOrigins);
@@ -154,24 +171,24 @@ export async function handleAiRoutes(ctx: AuthedRequestContext): Promise<Respons
       /[^a-zA-Z0-9._-]/g,
       ''
     );
+    const ttsVoice = resolveWorkerTtsVoice(env.GEMINI_TTS_VOICE);
+    const canonicalKey = await ttsCanonicalR2Key(ttsCheck.value.kind, ttsCheck.value.text);
 
-    // Purge cached clips across ALL voices in R2 for this text + kind
+    // Purge canonical v3 key and any legacy v2 voice keys so old audio cannot be resurrected
     if (env.AUDIO_CACHE) {
-      const allKeys = await Promise.all(
-        GEMINI_VOICES.map((v) => ttsR2CacheKey(ttsModel, ttsCheck.value.kind, v, ttsCheck.value.text))
+      const legacyKeys = await Promise.all(
+        GEMINI_VOICES.map((v) =>
+          ttsLegacyV2R2Key(ttsModel, ttsCheck.value.kind, v, ttsCheck.value.text)
+        )
       );
       try {
-        await env.AUDIO_CACHE.delete(allKeys);
+        await env.AUDIO_CACHE.delete([canonicalKey, ...legacyKeys]);
       } catch {
-        // Best-effort purge; we will overwrite the active voice key below
+        // Best-effort purge; canonical key will be overwritten below
       }
     }
 
-    const payload = buildTtsPayload(
-      ttsCheck.value.text,
-      ttsCheck.value.kind,
-      ttsCheck.value.voice
-    );
+    const payload = buildTtsPayload(ttsCheck.value.text, ttsCheck.value.kind, ttsVoice);
     const raw = await callGemini(apiKey, ttsModel, payload);
     await recordWorkerAiUsage(env, limits, 'tts', raw);
     const audio = extractGeminiAudio(raw);
@@ -186,15 +203,9 @@ export async function handleAiRoutes(ctx: AuthedRequestContext): Promise<Respons
       : rawBytes;
     const outMime = isPcm ? 'audio/wav' : audio.mimeType;
 
-    const activeCacheKey = await ttsR2CacheKey(
-      ttsModel,
-      ttsCheck.value.kind,
-      ttsCheck.value.voice,
-      ttsCheck.value.text
-    );
     if (env.AUDIO_CACHE) {
       try {
-        await env.AUDIO_CACHE.put(activeCacheKey, outBytes.buffer as ArrayBuffer, {
+        await env.AUDIO_CACHE.put(canonicalKey, outBytes.buffer as ArrayBuffer, {
           httpMetadata: { contentType: outMime },
         });
       } catch {
@@ -249,12 +260,8 @@ export async function handleAiRoutes(ctx: AuthedRequestContext): Promise<Respons
       /[^a-zA-Z0-9._-]/g,
       ''
     );
-    const cacheKey = await ttsR2CacheKey(
-      ttsModel,
-      ttsCheck.value.kind,
-      ttsCheck.value.voice,
-      ttsCheck.value.text
-    );
+    const ttsVoice = resolveWorkerTtsVoice(env.GEMINI_TTS_VOICE);
+    const cacheKey = await ttsCanonicalR2Key(ttsCheck.value.kind, ttsCheck.value.text);
 
     if (env.AUDIO_CACHE) {
       const cached = await env.AUDIO_CACHE.get(cacheKey);
@@ -264,6 +271,29 @@ export async function handleAiRoutes(ctx: AuthedRequestContext): Promise<Respons
         headers.set('Cache-Control', 'private, max-age=86400');
         headers.set('X-Audio-Cache', 'HIT');
         return new Response(cached.body, { status: 200, headers });
+      }
+
+      // Zero-cost read-through migration: serve previously cached v2 clips and promote to v3
+      const legacyKey = await ttsLegacyV2R2Key(
+        ttsModel,
+        ttsCheck.value.kind,
+        DEFAULT_GEMINI_TTS_VOICE,
+        ttsCheck.value.text
+      );
+      const legacyCached = await env.AUDIO_CACHE.get(legacyKey);
+      if (legacyCached) {
+        const contentType = legacyCached.httpMetadata?.contentType || 'audio/wav';
+        const buf = await legacyCached.arrayBuffer();
+        try {
+          await env.AUDIO_CACHE.put(cacheKey, buf, { httpMetadata: { contentType } });
+        } catch {
+          // Best-effort promotion
+        }
+        const headers = securityHeaders(origin, allowedOrigins);
+        headers.set('Content-Type', contentType);
+        headers.set('Cache-Control', 'private, max-age=86400');
+        headers.set('X-Audio-Cache', 'HIT');
+        return new Response(buf, { status: 200, headers });
       }
     }
 
@@ -293,11 +323,7 @@ export async function handleAiRoutes(ctx: AuthedRequestContext): Promise<Respons
     const budget = await checkWorkerAiBudget(env, limits, 'tts');
     if (!budget.allowed) return jsonResponse({ error: budget.reason }, 429, origin, allowedOrigins);
 
-    const payload = buildTtsPayload(
-      ttsCheck.value.text,
-      ttsCheck.value.kind,
-      ttsCheck.value.voice
-    );
+    const payload = buildTtsPayload(ttsCheck.value.text, ttsCheck.value.kind, ttsVoice);
     const raw = await callGemini(apiKey, ttsModel, payload);
     await recordWorkerAiUsage(env, limits, 'tts', raw);
     const audio = extractGeminiAudio(raw);

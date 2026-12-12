@@ -12,6 +12,7 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   GEMINI_MODEL?: string;
   GEMINI_TTS_MODEL?: string;
+  GEMINI_TTS_VOICE?: string;
   AI_DISABLED?: string;
   MAX_NEW_USERS_PER_DAY?: string;
   AI_RATE_LIMIT_PER_10M?: string;

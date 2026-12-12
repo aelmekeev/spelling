@@ -155,7 +155,7 @@ Reused identically for both a student's own **Stats** tab and Admin's **View sta
 - **Common Words tab**:
   - Quick add, single **+ Add common word**, and **Bulk add words** (paste newline/comma list + tag; enriches sequentially with up to 2 automatic retries on transient errors, skips retries on `422` invalid/typo words, merges tag onto existing common words, shows copyable failure list).
   - Filter by search, **All / Flagged**, and tag.
-  - **Regenerate audio** (on each Common Word card and inside **Review & fix** for both the word and its example sentences): purges cached audio in Cloudflare R2 across all voices, generates a fresh Gemini TTS clip, plays it immediately for verification, and increments `audio_version` so every student device automatically refreshes its local IndexedDB copy.
+  - **Regenerate audio** (on each Common Word card and inside **Review & fix** for both the word and its example sentences): purges cached audio in Cloudflare R2, generates a fresh Gemini TTS clip using the configured default voice, plays it immediately for verification, and increments `audio_version` so every student device automatically refreshes its local IndexedDB copy.
   - Saving edits resolves any user flag and marks the word **Admin curated** (prioritised over user-contributed entries on lookup).
 
 ---
@@ -169,4 +169,4 @@ Reused identically for both a student's own **Stats** tab and Admin's **View sta
   - Default session length (`5`, `8`, `10`, `15`)
   - Toggles: Auto-play word audio, Show blank letter slots, Require retype on mistake, Show synonyms & antonyms on reveal
 - **Storage, Sync & Gemini AI** (shown to Admin or when signed out / browser-only):
-  - Backend mode (`remote-server` vs `local-browser`), Server/Worker URL + **Test connection**, Gemini API key & models (local mode), TTS provider (`gemini-with-fallback` vs `browser-only`), Gemini voice (`Kore`, `Aoede`, `Leda`, `Puck`, `Charon`, `Fenrir`, `Zephyr`), and **Clear cached audio**.
+  - Backend mode (`remote-server` vs `local-browser`), Server/Worker URL + **Test connection**, Gemini API key & models (local mode), TTS provider (`gemini-with-fallback` vs `browser-only`), and **Clear cached audio**.

@@ -104,15 +104,26 @@ export function stopSpeaking(): void {
   }
 }
 
+/**
+ * Voice- and model-agnostic IndexedDB cache key so future Gemini voice/model changes
+ * never invalidate previously downloaded audio clips on student devices.
+ */
 export function makeTtsCacheKey(
   text: string,
   kind: 'word' | 'sentence',
-  voice: string,
-  model: string,
   audioVersion = 1
 ): string {
-  const base = `v2:${model}:${kind}:${voice}:${text.trim().toLowerCase()}`;
+  const base = `v3:${kind}:${text.trim().toLowerCase()}`;
   return audioVersion > 1 ? `${base}:r${audioVersion}` : base;
+}
+
+function makeLegacyV2CacheKey(
+  text: string,
+  kind: 'word' | 'sentence',
+  voice: string,
+  model: string
+): string {
+  return `v2:${model}:${kind}:${voice}:${text.trim().toLowerCase()}`;
 }
 
 async function playWithWebAudio(
@@ -345,14 +356,21 @@ export async function speakText(options: {
   let fallbackNotice: string | undefined;
 
   if (useGemini) {
-    const cacheKey = makeTtsCacheKey(
-      cleanText,
-      kind,
-      settings.geminiVoice,
-      settings.geminiTtsModel,
-      audioVersion
-    );
-    const cached = await idbGetAudio(cacheKey);
+    const cacheKey = makeTtsCacheKey(cleanText, kind, audioVersion);
+    let cached = await idbGetAudio(cacheKey);
+    if (!cached && audioVersion <= 1) {
+      // Seamless read-through migration from older v2 local clips
+      const legacyKey = makeLegacyV2CacheKey(
+        cleanText,
+        kind,
+        settings.geminiVoice,
+        settings.geminiTtsModel
+      );
+      cached = await idbGetAudio(legacyKey);
+      if (cached && cached.size >= 44) {
+        await idbPutAudio(cacheKey, cached);
+      }
+    }
     if (gen !== playbackGen) return { source: 'gemini-cache' };
 
     if (cached && cached.size >= 44) {
@@ -441,22 +459,20 @@ export async function regenerateTtsAudio(options: {
   }
 
   // Purge stale local IndexedDB entries on Admin's device and store fresh clip under new version key
-  const oldKey = makeTtsCacheKey(
+  const oldKey = makeTtsCacheKey(cleanText, kind, currentAudioVersion);
+  const baseKey = makeTtsCacheKey(cleanText, kind, 1);
+  const legacyV2Key = makeLegacyV2CacheKey(
     cleanText,
     kind,
     settings.geminiVoice,
-    settings.geminiTtsModel,
-    currentAudioVersion
+    settings.geminiTtsModel
   );
-  const baseKey = makeTtsCacheKey(cleanText, kind, settings.geminiVoice, settings.geminiTtsModel, 1);
-  const nextKey = makeTtsCacheKey(
-    cleanText,
-    kind,
-    settings.geminiVoice,
-    settings.geminiTtsModel,
-    audioVersion
-  );
-  await Promise.all([idbDeleteAudio(oldKey), idbDeleteAudio(baseKey)]);
+  const nextKey = makeTtsCacheKey(cleanText, kind, audioVersion);
+  await Promise.all([
+    idbDeleteAudio(oldKey),
+    idbDeleteAudio(baseKey),
+    idbDeleteAudio(legacyV2Key),
+  ]);
   await idbPutAudio(nextKey, blob);
 
   if (gen === playbackGen) {

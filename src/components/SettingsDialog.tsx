@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { GEMINI_VOICES, type GeminiVoice } from '../../shared/validation.ts';
 import { idbClearAudioCache } from '../lib/storage/indexedDb.ts';
 import { remoteHealthCheck } from '../lib/storage/remoteApi.ts';
 import type {
@@ -315,41 +314,21 @@ export function SettingsDialog({
           </>
         )}
 
-        <div className="form-grid-2">
-          <div className="field-group">
-            <label htmlFor="set-tts-provider" className="field-label">
-              Voice reader
-            </label>
-            <select
-              id="set-tts-provider"
-              className="select-input"
-              value={draft.ttsProvider}
-              onChange={(e) => update('ttsProvider', e.target.value as TtsProvider)}
-            >
-              <option value="gemini-with-fallback">
-                Gemini British Neural Voice (cached) + device fallback
-              </option>
-              <option value="browser-only">Device British English voice only (free/offline)</option>
-            </select>
-          </div>
-
-          <div className="field-group">
-            <label htmlFor="set-voice" className="field-label">
-              Gemini voice
-            </label>
-            <select
-              id="set-voice"
-              className="select-input"
-              value={draft.geminiVoice}
-              onChange={(e) => update('geminiVoice', e.target.value as GeminiVoice)}
-            >
-              {GEMINI_VOICES.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
+        <div className="field-group">
+          <label htmlFor="set-tts-provider" className="field-label">
+            Voice reader
+          </label>
+          <select
+            id="set-tts-provider"
+            className="select-input"
+            value={draft.ttsProvider}
+            onChange={(e) => update('ttsProvider', e.target.value as TtsProvider)}
+          >
+            <option value="gemini-with-fallback">
+              Gemini British Neural Voice (cached) + device fallback
+            </option>
+            <option value="browser-only">Device British English voice only (free/offline)</option>
+          </select>
         </div>
 
         <div className="toolbar-group">

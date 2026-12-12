@@ -275,13 +275,13 @@ describe('pcm16ToWav', () => {
     expect(view.getUint32(40, true)).toBe(8);
   });
 
-  it('keeps v1 TTS cache keys stable and versions regenerated audio keys cleanly', () => {
-    const v1 = makeTtsCacheKey('  Terrify ', 'word', 'Kore', 'gemini-3.8-flash-lite-tts');
-    expect(v1).toBe('v2:gemini-3.8-flash-lite-tts:word:Kore:terrify');
-    expect(makeTtsCacheKey('terrify', 'word', 'Kore', 'gemini-3.8-flash-lite-tts', 1)).toBe(v1);
+  it('uses voice- and model-agnostic v3 TTS cache keys and versions regenerated audio cleanly', () => {
+    const v1 = makeTtsCacheKey('  Terrify ', 'word');
+    expect(v1).toBe('v3:word:terrify');
+    expect(makeTtsCacheKey('terrify', 'word', 1)).toBe(v1);
 
-    const v2 = makeTtsCacheKey('terrify', 'word', 'Kore', 'gemini-3.8-flash-lite-tts', 2);
-    expect(v2).toBe('v2:gemini-3.8-flash-lite-tts:word:Kore:terrify:r2');
+    const v2 = makeTtsCacheKey('terrify', 'word', 2);
+    expect(v2).toBe('v3:word:terrify:r2');
     expect(v2).not.toBe(v1);
   });
 });

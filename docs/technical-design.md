@@ -200,7 +200,7 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 | `GET /api/ai/usage` | Auth | Returns today's & this month's request/token/cost totals alongside active limits. |
 | `POST /api/ai/enrich` | Auth | Generates structured UK 11+ word card JSON via `gemini-3.5-flash-lite`; returns `422` for gibberish/typos. |
 | `POST /api/ai/tts` | Auth | Serves cached British English WAV audio from R2 or synthesises via `gemini-3.8-flash-lite-tts`, wrapping PCM16 in a 44-byte WAV header. |
-| `POST /api/ai/tts/regenerate` | Admin | Purges cached R2 audio across all voices for the text, generates a fresh WAV clip via Gemini TTS, increments `common_words.audio_version`, and returns the fresh audio with `X-Audio-Version`. |
+| `POST /api/ai/tts/regenerate` | Admin | Purges cached R2 audio for the text, generates a fresh WAV clip via the configured default Gemini TTS voice/model, increments `common_words.audio_version`, and returns the fresh audio with `X-Audio-Version`. |
 | `POST /api/ai/explain` | Auth | Sends base64 audio (max 2.5 MB decoded, MIME allowlisted) to `gemini-3.5-flash-lite` for grading. |
 
 ---
@@ -214,9 +214,9 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 - All returned strings pass through `sanitizePlainText` (strips control chars and `<`/`>`, collapses whitespace, caps length).
 
 ### Multi-Tier Audio Caching & iPadOS Playback (`src/lib/audio.ts`)
-1. **Tier 1 (Device IndexedDB)**: Keyed by `v2:${model}:${kind}:${voice}:${text.toLowerCase()}` (with `:r${audioVersion}` appended when `audioVersion > 1`). Instant replay with zero network calls, and automatic cache busting across all student devices whenever Admin regenerates audio for a word.
-2. **Tier 2 (Cloudflare R2)**: `tts/<sha256>.wav` in `AUDIO_CACHE`. Cache hits return immediately and do **not** consume Gemini quota.
-3. **Tier 3 (Gemini TTS)**: `gemini-3.8-flash-lite-tts` with verbatim transcript in `contents` and `speechConfig.languageCode: 'en-GB'`. Raw PCM16 (`audio/L16`) is wrapped into WAV via `shared/wav.ts`.
+1. **Tier 1 (Device IndexedDB)**: Keyed purely by content (`v3:${kind}:${text.toLowerCase()}`, plus `:r${audioVersion}` when `audioVersion > 1`) — independent of voice or model so future voice/model changes never invalidate cached audio. Instant replay with zero network calls, and automatic cache busting across all student devices whenever Admin regenerates audio for a word.
+2. **Tier 2 (Cloudflare R2)**: `tts/v3/<sha256>.wav` in `AUDIO_CACHE` (voice- and model-agnostic, shared across all users). Cache hits return immediately and do **not** consume Gemini quota.
+3. **Tier 3 (Gemini TTS)**: Configured via `GEMINI_TTS_MODEL` and `GEMINI_TTS_VOICE` in `worker/wrangler.toml` (default `gemini-3.8-flash-lite-tts` + `Kore`) with verbatim transcript in `contents` and `speechConfig.languageCode: 'en-GB'`. Raw PCM16 (`audio/L16`) is wrapped into WAV via `shared/wav.ts`.
 4. **Tier 4 (Fallback)**: Browser `speechSynthesis` (`en-GB` voice preference list) with a non-blocking `audioNotice` banner on timeout/quota/offline errors.
 5. **iPadOS Safari/WebKit resilience**: `unlockAudio()` synchronously resumes a single shared `AudioContext` and plays a 1-sample silent buffer inside the tap handler before any `await fetch(...)`; audio decoding slices the `ArrayBuffer` (preventing Safari detachment), falls back to `<audio playsinline>`, and guards every playback path with safety timeouts and a monotonic `playbackGen` counter.
 

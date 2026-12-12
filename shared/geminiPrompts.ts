@@ -2,6 +2,7 @@ import { PARTS_OF_SPEECH, EXPLAIN_VERDICTS, type GeminiVoice } from './validatio
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 export const DEFAULT_GEMINI_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
+export const DEFAULT_GEMINI_TTS_VOICE: GeminiVoice = 'Kore';
 
 export function buildEnrichPayload(word: string, note = '') {
   const safeNote = note.trim().slice(0, 120);
