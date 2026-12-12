@@ -239,4 +239,62 @@ describe('Worker AI routes (TTS v3 cache, legacy v2 promotion, Admin regenerate,
     expect(blocked.status).toBe(429);
     expect(blocked.data.error).toContain('disabled');
   });
+
+  it('enforces atomic per-IP AI burst rate limits and resets after window expiry', async () => {
+    const h = makeHarness({ AI_RATE_LIMIT_PER_10M: '2' });
+    const student = await h.registerUser('maya', '48291');
+    const token = student.data.token!;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      makeGeminiAudioResponse([1, 2, 3, 4])
+    );
+
+    // 2 uncached TTS requests succeed within burst window
+    expect(
+      (
+        await h.request('/api/ai/tts', {
+          method: 'POST',
+          token,
+          ip: '203.0.113.50',
+          body: { text: 'wordone', kind: 'word' },
+        })
+      ).status
+    ).toBe(200);
+    expect(
+      (
+        await h.request('/api/ai/tts', {
+          method: 'POST',
+          token,
+          ip: '203.0.113.50',
+          body: { text: 'wordtwo', kind: 'word' },
+        })
+      ).status
+    ).toBe(200);
+
+    // 3rd request from same IP hits atomic burst cap (429)
+    const burstBlocked = await h.json<{ error: string }>('/api/ai/tts', {
+      method: 'POST',
+      token,
+      ip: '203.0.113.50',
+      body: { text: 'wordthree', kind: 'word' },
+    });
+    expect(burstBlocked.status).toBe(429);
+    expect(burstBlocked.data.error).toContain('Short-term Gemini safety limit');
+
+    // Backdate window_start by 11 minutes -> next request atomically resets counter and succeeds
+    h.rawDb
+      .prepare('UPDATE rate_limits SET window_start = window_start - ? WHERE bucket_key = ?')
+      .run(11 * 60 * 1000, 'ai:203.0.113.50');
+
+    expect(
+      (
+        await h.request('/api/ai/tts', {
+          method: 'POST',
+          token,
+          ip: '203.0.113.50',
+          body: { text: 'wordthree', kind: 'word' },
+        })
+      ).status
+    ).toBe(200);
+  });
 });

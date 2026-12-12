@@ -20,11 +20,6 @@ The sections below highlight the remaining security, scalability, and operationa
 - **Current behaviour**: Because the frontend is hosted on `github.io` and the Worker on `workers.dev` (cross-site), signed Bearer tokens are stored in `localStorage` (mitigated by strict React escaping, `sanitizePlainText`, and a build-time `<meta http-equiv="Content-Security-Policy">` with `script-src 'self'`).
 - **Future hardening option**: If frontend hosting ever moves to Cloudflare Pages under the same site/domain as the Worker, migrate sessions to `HttpOnly; Secure; SameSite=Strict` cookies so tokens are inaccessible to JavaScript.
 
-### 1.2 Non-Atomic AI Rate Limit Counter in D1 (Low)
-- **Current behaviour**: `checkAiRateLimit` (`worker/src/limits.ts`) performs `SELECT` followed by `INSERT`/`UPDATE` in two queries.
-- **Risk**: Concurrent bursts from the same IP can slightly race the limit, and each check consumes 2 D1 queries instead of 1.
-- **Fix**: Replace with a single atomic `INSERT ... ON CONFLICT(bucket_key) DO UPDATE ... RETURNING count` SQL statement.
-
 ---
 
 ## 2. Performance, Data Integrity & Scalability Concerns
@@ -56,5 +51,4 @@ The sections below highlight the remaining security, scalability, and operationa
 ## 4. Prioritised Action Plan
 
 ### Quick Wins
-1. **Make `checkAiRateLimit` atomic** in `worker/src/limits.ts`.
-2. **Add write uniqueness & quota guards** (`UNIQUE` constraints via a new `worker/migrations/0002_*.sql` migration + `maxWordsTotal` check in `worker/src/routes/words.ts`).
+1. **Add write uniqueness & quota guards** (`UNIQUE` constraints via a new `worker/migrations/0002_*.sql` migration + `maxWordsTotal` check in `worker/src/routes/words.ts`).

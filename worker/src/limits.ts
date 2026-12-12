@@ -133,24 +133,16 @@ export async function checkAiRateLimit(
   const now = Date.now();
   const bucketKey = `ai:${clientIp.slice(0, 64)}`;
 
-  const existing = await env.DB.prepare(
-    'SELECT count, window_start FROM rate_limits WHERE bucket_key = ?'
+  const row = await env.DB.prepare(
+    `INSERT INTO rate_limits (bucket_key, count, window_start)
+     VALUES (?, 1, ?)
+     ON CONFLICT(bucket_key) DO UPDATE SET
+       count = CASE WHEN ? - window_start >= ? THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN ? - window_start >= ? THEN ? ELSE window_start END
+     RETURNING count`
   )
-    .bind(bucketKey)
-    .first<{ count: number; window_start: number }>();
+    .bind(bucketKey, now, now, windowMs, now, windowMs, now)
+    .first<{ count: number }>();
 
-  if (!existing || now - existing.window_start >= windowMs) {
-    await env.DB.prepare(
-      'INSERT INTO rate_limits (bucket_key, count, window_start) VALUES (?, 1, ?) ON CONFLICT(bucket_key) DO UPDATE SET count = 1, window_start = excluded.window_start'
-    )
-      .bind(bucketKey, now)
-      .run();
-    return true;
-  }
-
-  if (existing.count >= maxPerWindow) return false;
-  await env.DB.prepare('UPDATE rate_limits SET count = count + 1 WHERE bucket_key = ?')
-    .bind(bucketKey)
-    .run();
-  return true;
+  return Number(row?.count ?? 1) <= maxPerWindow;
 }
