@@ -79,7 +79,7 @@ export function ExplainPractice({
         setError(err instanceof Error ? err.message : 'Could not evaluate recording.');
       }
     },
-    [settings, word.word, word.definition]
+    [settings, word]
   );
 
   const handleCancelRecording = () => {

@@ -195,6 +195,37 @@ export function SettingsDialog({
             <span>Show synonyms &amp; antonyms after answering Meaning cards</span>
           </label>
         </div>
+
+        <div className="field-group">
+          <label htmlFor="set-tts-provider" className="field-label">
+            Voice reader
+          </label>
+          <select
+            id="set-tts-provider"
+            className="select-input"
+            value={draft.ttsProvider}
+            onChange={(e) => update('ttsProvider', e.target.value as TtsProvider)}
+          >
+            <option value="gemini-with-fallback">
+              Gemini British Neural Voice (cached) + device fallback
+            </option>
+            <option value="browser-only">Device British English voice only (free/offline)</option>
+          </select>
+        </div>
+
+        <div className="toolbar-group">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={async () => {
+              await idbClearAudioCache();
+              setCacheClearedMsg('Cached audio cleared on this device.');
+            }}
+          >
+            Clear cached audio
+          </button>
+          {cacheClearedMsg ? <span className="field-hint">{cacheClearedMsg}</span> : null}
+        </div>
       </div>
 
       {/* Section 2: Storage & Gemini Connection (Admin / pre-login setup / standalone local-only mode) */}
@@ -313,37 +344,6 @@ export function SettingsDialog({
             </div>
           </>
         )}
-
-        <div className="field-group">
-          <label htmlFor="set-tts-provider" className="field-label">
-            Voice reader
-          </label>
-          <select
-            id="set-tts-provider"
-            className="select-input"
-            value={draft.ttsProvider}
-            onChange={(e) => update('ttsProvider', e.target.value as TtsProvider)}
-          >
-            <option value="gemini-with-fallback">
-              Gemini British Neural Voice (cached) + device fallback
-            </option>
-            <option value="browser-only">Device British English voice only (free/offline)</option>
-          </select>
-        </div>
-
-        <div className="toolbar-group">
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={async () => {
-              await idbClearAudioCache();
-              setCacheClearedMsg('Cached audio cleared on this device.');
-            }}
-          >
-            Clear cached audio
-          </button>
-          {cacheClearedMsg ? <span className="field-hint">{cacheClearedMsg}</span> : null}
-        </div>
         </div>
       ) : null}
     </ModalDialog>

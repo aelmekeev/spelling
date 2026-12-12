@@ -168,5 +168,6 @@ Reused identically for both a student's own **Stats** tab and Admin's **View sta
   - Reading speed (`0.70×` – `1.15×`)
   - Default session length (`5`, `8`, `10`, `15`)
   - Toggles: Auto-play word audio, Show blank letter slots, Require retype on mistake, Show synonyms & antonyms on reveal
+  - Voice reader (`gemini-with-fallback` vs `browser-only`) and **Clear cached audio** (device IndexedDB cache)
 - **Storage, Sync & Gemini AI** (shown to Admin or when signed out / browser-only):
-  - Backend mode (`remote-server` vs `local-browser`), Server/Worker URL + **Test connection**, Gemini API key & models (local mode), TTS provider (`gemini-with-fallback` vs `browser-only`), and **Clear cached audio**.
+  - Backend mode (`remote-server` vs `local-browser`), Server/Worker URL + **Test connection**, and Gemini API key & models (local mode).

@@ -1,33 +1,21 @@
 # Architecture, Security & Maintainability Review
 
-This document captures an engineering audit of **Wordbook 11+**. The codebase has solid baseline security hygiene (parameterised SQL, PBKDF2 PIN hashing, HMAC session tokens, strict CORS, bounded payloads, structured Gemini schemas) and a clean modular Cloudflare Worker + shared TypeScript layout.
-
-The sections below highlight the remaining security, scalability, and operational concerns worth addressing next.
+This document captures the current security, reliability, and architectural posture of **Wordbook 11+**.
 
 ---
 
-## Summary of Priority Concerns
+## 1. Current Baseline Controls
 
-All High, Medium, and data-integrity items have been addressed. Remaining low-priority notes are listed below.
+- **Authentication & Sessions**: Salted PBKDF2-SHA256 5-digit PIN hashing (`shared/auth.ts`), HMAC-SHA256 signed session tokens with `token_version` revocation on Admin PIN reset, atomic D1 login & invite-code brute-force lockouts (per-user-IP, global per-username, per-IP), and strict CORS origin allowlisting.
+- **Data Isolation & Read-Only Preview**: Every student query is scoped by `user_id = session.sub`; Read-Only Admin Preview (`session.readOnly === true`) performs zero D1 mutations across all write endpoints.
+- **Data Integrity & Scalability**: Versioned Wrangler D1 migrations (`worker/migrations/`), unique constraints on `common_words (word_lower)` and `user_words (user_id, LOWER(TRIM(word)))`, server-side `LIMITS.maxWordsTotal` enforcement, authoritative server-side Leitner progress transitions (`shared/spacedRepetition.ts`), SQL-aggregated user & admin stats, and indexed `common_word_tags`.
+- **AI Safety & Caching**: Structured Gemini JSON schemas, XML-tagged prompt-injection isolation, atomic D1 per-IP burst rate limiting, daily/monthly request & USD caps enforced both server-side and in browser-only mode, voice/model-agnostic `v3` R2 + IndexedDB audio caches with bounded IndexedDB TTL/LRU eviction, and build-time `<meta http-equiv="Content-Security-Policy">` (`script-src 'self'`).
+- **Automated Verification**: Module-matched Vitest unit tests (`tests/*.test.ts`), `jsdom` React component tests (`tests/*.test.tsx`), and SQLite-backed Worker HTTP integration & migration tests (`worker/tests/*.test.ts`).
 
 ---
 
-## 1. Security Concerns
+## 2. Accepted Architectural Trade-Off
 
-### 1.1 Bearer Tokens Stored in `localStorage` (Low — Trade-off of GitHub Pages Hosting)
+### Bearer Tokens Stored in `localStorage` (GitHub Pages Cross-Site Hosting)
 - **Current behaviour**: Because the frontend is hosted on `github.io` and the Worker on `workers.dev` (cross-site), signed Bearer tokens are stored in `localStorage` (mitigated by strict React escaping, `sanitizePlainText`, and a build-time `<meta http-equiv="Content-Security-Policy">` with `script-src 'self'`).
 - **Future hardening option**: If frontend hosting ever moves to Cloudflare Pages under the same site/domain as the Worker, migrate sessions to `HttpOnly; Secure; SameSite=Strict` cookies so tokens are inaccessible to JavaScript.
-
----
-
-## 2. Operational & UX Notes
-
-### 2.1 Logged-In Student Settings Visibility & Minor Hook Nit (Low)
-- `SettingsDialog.tsx` hides **Voice reader** and **Clear cached audio** for logged-in students (alongside Worker URL settings). Moving those preferences into the Look & Practice card would let students toggle offline device voice or clear local cache without exposing connection settings.
-- `ExplainPractice.tsx:82`: `useCallback` dependency array lists `[settings, word.word, word.definition]` instead of `[settings, word]`.
-
----
-
-## 3. Prioritised Action Plan
-
-- Expose voice/cache controls to logged-in students and tidy the `ExplainPractice` hook dependency array.
