@@ -76,9 +76,9 @@ Provides automatic HTTPS (required by iPad Safari for the microphone in *Explain
    npx wrangler d1 create wordbook-11plus
    ```
    - Copy the returned `database_id` UUID (or run `npx wrangler d1 list`) and set `database_id = "<uuid>"` in [`worker/wrangler.toml`](./worker/wrangler.toml).
-   - Apply the schema:
+   - Apply the versioned D1 migrations (`worker/migrations/`):
      ```bash
-     npx wrangler d1 execute wordbook-11plus --remote --file=./schema.sql
+     npm run migrate:remote
      ```
 
 3. **Enable R2 & create the shared TTS audio cache bucket** *(10 GB/month free, $0 egress)*:

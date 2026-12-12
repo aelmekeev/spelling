@@ -1,3 +1,6 @@
+-- 0001_initial.sql: Baseline Wordbook 11+ Cloudflare D1 schema.
+-- Safe to apply both on fresh databases and on already-provisioned production D1 databases.
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY NOT NULL,
   username TEXT NOT NULL,

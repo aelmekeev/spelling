@@ -21,12 +21,13 @@ AI_MAX_MONTHLY_COST_USD = "5.0"
 
 # Create your D1 database once with:
 #   npx wrangler d1 create wordbook-11plus
-# Then paste the returned database_id below and run:
-#   npx wrangler d1 execute wordbook-11plus --remote --file=./schema.sql
+# Then paste the returned database_id below and apply migrations:
+#   npm run worker:migrate:remote
 [[d1_databases]]
 binding = "DB"
 database_name = "wordbook-11plus"
 database_id = "f6426d86-7ed2-45ae-83b7-23c309d1326c"
+migrations_dir = "migrations"
 
 # Shared server-side TTS audio cache in Cloudflare R2 (10 GB/month free, zero egress).
 # Create once with:

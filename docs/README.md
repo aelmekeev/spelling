@@ -21,6 +21,8 @@ This folder documents the current state of **Wordbook 11+** so both **humans** a
   - `npm test` — Vitest suite (`tests/*.test.ts(x)` unit & React UI tests + `worker/tests/*.test.ts` SQLite-backed HTTP route integration tests)
   - `npm run build` — frontend TypeScript check (`tsc -b`) + production bundle (`dist/`)
   - `npm run worker:typecheck` — TypeScript check for Cloudflare Worker + `shared/`
+  - `npm run worker:migrate:local` — apply pending D1 migrations (`worker/migrations/*.sql`) to local Wrangler D1
+  - `npm run worker:migrate:remote` — apply pending D1 migrations (`worker/migrations/*.sql`) to remote Cloudflare D1
   - `npm run worker:deploy` — deploy Worker to Cloudflare
 - **Key invariants**:
   1. Never break the **Read-Only Admin Preview** guarantee (`session.readOnly === true` must perform zero D1 writes).

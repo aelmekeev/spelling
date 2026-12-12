@@ -1,9 +1,21 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../../src/index.ts';
 import type { Env } from '../../src/types.ts';
 
-const SCHEMA_SQL = readFileSync(new URL('../../schema.sql', import.meta.url), 'utf8');
+const MIGRATIONS_DIR = new URL('../../migrations/', import.meta.url);
+
+export function loadOrderedMigrations(): Array<{ filename: string; sql: string }> {
+  const filenames = readdirSync(MIGRATIONS_DIR)
+    .filter((f) => f.endsWith('.sql'))
+    .sort((a, b) => a.localeCompare(b));
+  return filenames.map((filename) => ({
+    filename,
+    sql: readFileSync(new URL(filename, MIGRATIONS_DIR), 'utf8'),
+  }));
+}
+
+const ORDERED_MIGRATIONS = loadOrderedMigrations();
 
 type SqlParam = string | number | bigint | Uint8Array | null;
 
@@ -34,7 +46,9 @@ interface InternalStatement {
 export function createTestD1Database(): { db: D1Database; rawDb: DatabaseSync } {
   const rawDb = new DatabaseSync(':memory:');
   rawDb.exec('PRAGMA foreign_keys = ON;');
-  rawDb.exec(SCHEMA_SQL);
+  for (const migration of ORDERED_MIGRATIONS) {
+    rawDb.exec(migration.sql);
+  }
 
   const makeStatement = (sql: string, params: SqlParam[] = []): InternalStatement => ({
     sql,

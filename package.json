@@ -11,6 +11,8 @@
     "test:watch": "vitest",
     "worker:dev": "npm --prefix worker run dev",
     "worker:typecheck": "npm --prefix worker run typecheck",
+    "worker:migrate:local": "npm --prefix worker run migrate:local",
+    "worker:migrate:remote": "npm --prefix worker run migrate:remote",
     "worker:deploy": "npm --prefix worker run deploy"
   },
   "dependencies": {

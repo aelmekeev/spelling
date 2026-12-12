@@ -84,7 +84,7 @@ flowchart LR
 ├── worker/                     # Cloudflare Worker backend
 │   ├── wrangler.toml           # Worker bindings (DB D1, AUDIO_CACHE R2) & env vars
 │   ├── .dev.vars.example       # Template for local `wrangler dev` secrets
-│   ├── schema.sql              # Cloudflare D1 SQLite DDL
+│   ├── migrations/             # Versioned Wrangler D1 SQLite migrations (0001_initial.sql, ...)
 │   ├── src/
 │   │   ├── index.ts            # Top-level fetch entrypoint, CORS, session auth, global error handler
 │   │   ├── types.ts            # Env, RequestContext, AuthedRequestContext, D1 row types
@@ -98,8 +98,8 @@ flowchart LR
 │   │       ├── words.ts        # /api/stats, /api/words/* (CRUD, progress, bulk-from-tag)
 │   │       └── ai.ts           # /api/ai/usage, /tts (R2 cached), /tts/regenerate, /enrich, /explain
 │   └── tests/                  # SQLite-backed (node:sqlite) HTTP integration tests per route file
-│       ├── helpers/testEnv.ts  # In-memory D1 (schema.sql) + R2 harness
-│       └── *.test.ts           # auth, words, admin, commonWords, ai route integration tests
+│       ├── helpers/testEnv.ts  # In-memory D1 (runs worker/migrations/*.sql) + R2 harness
+│       └── *.test.ts           # auth, words, admin, commonWords, ai, migrations tests
 ├── tests/                      # Module-matched Vitest unit tests (*.test.ts) & React UI tests (*.test.tsx)
 └── .github/workflows/
     └── deploy-pages.yml        # CI: install -> test -> Worker typecheck -> build -> Pages deploy
@@ -109,7 +109,7 @@ flowchart LR
 
 ## 3. Database Schema (Cloudflare D1)
 
-Defined in [`worker/schema.sql`](../worker/schema.sql):
+Defined via versioned Wrangler D1 migrations in [`worker/migrations/`](../worker/migrations/0001_initial.sql) (`migrations_dir = "migrations"` in `worker/wrangler.toml`, applied via `npm run worker:migrate:local` / `npm run worker:migrate:remote`):
 
 | Table | Purpose | Key Columns & Indexes |
 | :--- | :--- | :--- |
@@ -232,7 +232,7 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
   - On push to `main`: `npm ci` (root & `worker/`) → `npm test` → `npm run typecheck` (Worker) → `npm run build` (injecting `VITE_DEFAULT_SERVER_URL`) → deploys `dist/` to GitHub Pages.
   - `vite.config.ts` uses `base: './'` (for GitHub Pages subpaths) and injects a strict `<meta http-equiv="Content-Security-Policy">` into `dist/index.html` at build time (`script-src 'self'`, `object-src 'none'`, pinning `connect-src` to the configured `VITE_DEFAULT_SERVER_URL` origin plus `https://generativelanguage.googleapis.com`).
 - **Cloudflare Worker ([`worker/wrangler.toml`](../worker/wrangler.toml))**:
-  - Local backend dev: copy `worker/.dev.vars.example` to `worker/.dev.vars`, then run `npm run worker:dev` alongside `npm run dev`.
-  - Production deploy: `npm run worker:deploy`.
+  - Local backend dev: copy `worker/.dev.vars.example` to `worker/.dev.vars`, run `npm run worker:migrate:local`, then run `npm run worker:dev` alongside `npm run dev`.
+  - Production deploy: run `npm run worker:migrate:remote` (when new SQL files are added under `worker/migrations/`), then `npm run worker:deploy`.
   - Secrets (`GEMINI_API_KEY`, `ADMIN_USERNAME`, `ADMIN_PIN`, `SESSION_SECRET`, optional `FAMILY_INVITE_CODE`) are stored via `wrangler secret put`.
   - Budget & signup caps default to root [`ai-limits.json`](../ai-limits.json) and can be overridden via `[vars]` in `worker/wrangler.toml`.

@@ -10,8 +10,7 @@ The sections below highlight the remaining security, scalability, and operationa
 
 | Priority | Category | Concern | Location(s) |
 | :---: | :--- | :--- | :--- |
-| **Medium** | Operations / Migrations | Cloudflare D1 schema (`worker/schema.sql`) has no versioned migration files (`worker/migrations/*.sql`) | `worker/schema.sql`, `worker/wrangler.toml` |
-| **Low** | Data Integrity | `common_words` lacks a `UNIQUE(word_lower)` constraint; `POST /api/words` does not enforce `maxWordsTotal` or per-user word uniqueness on the server | `worker/schema.sql`, `worker/src/routes/words.ts` |
+| **Low** | Data Integrity | `common_words` lacks a `UNIQUE(word_lower)` constraint; `POST /api/words` does not enforce `maxWordsTotal` or per-user word uniqueness on the server | `worker/migrations/`, `worker/src/routes/words.ts` |
 
 ---
 
@@ -30,20 +29,15 @@ The sections below highlight the remaining security, scalability, and operationa
 
 ## 2. Performance, Data Integrity & Scalability Concerns
 
-### 2.1 Ad-Hoc D1 Schema Changes (Medium)
-- **Current behaviour**: `worker/schema.sql` contains full `CREATE TABLE IF NOT EXISTS` definitions with no versioned migration files.
-- **Risk**: Adding columns later requires manually running `ALTER TABLE` against remote D1 before deploying Worker changes.
-- **Fix**: Adopt Wrangler's built-in `worker/migrations/0001_initial.sql`, `0002_...sql` flow (`npx wrangler d1 migrations apply`).
-
-### 2.2 Missing Uniqueness & Quota Guards on Writes (Low)
+### 2.1 Missing Uniqueness & Quota Guards on Writes (Low)
 - `common_words` has no `UNIQUE(word_lower)` constraint, so concurrent saves or Admin re-adding an existing word can create duplicate entries.
 - `user_words` has no `UNIQUE(user_id, LOWER(word))` constraint, so direct API calls can insert duplicate words for the same user.
 - `POST /api/words` and `POST /api/words/bulk-from-tag` do not check `LIMITS.maxWordsTotal` (2,000) before inserting.
 
-### 2.3 N+1 Queries on `GET /api/admin/users` (Low)
+### 2.2 N+1 Queries on `GET /api/admin/users` (Low)
 - `worker/src/routes/admin.ts` runs 2 D1 queries per user inside `Promise.all`. Fine for small family usage (< 20 users); if expanding to larger groups, replace with a single SQL aggregation query.
 
-### 2.4 Client-Side Progress Authority (Low)
+### 2.3 Client-Side Progress Authority (Low)
 - `PATCH /api/words/:id/progress` validates and stores the client-computed `progress` object. Computing the next Leitner box server-side from `(mode, outcome)` would prevent stale overwrites if a student practices on two devices simultaneously.
 
 ---
@@ -63,6 +57,4 @@ The sections below highlight the remaining security, scalability, and operationa
 
 ### Quick Wins
 1. **Make `checkAiRateLimit` atomic** in `worker/src/limits.ts`.
-
-### Medium-Term Improvements
-1. **Adopt Wrangler D1 migrations** (`worker/migrations/`).
+2. **Add write uniqueness & quota guards** (`UNIQUE` constraints via a new `worker/migrations/0002_*.sql` migration + `maxWordsTotal` check in `worker/src/routes/words.ts`).
