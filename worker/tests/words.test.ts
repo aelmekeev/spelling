@@ -101,20 +101,20 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     expect(ownedRes.status).toBe(201);
     const ownedId = ownedRes.data.word.id;
 
-    const customProgress = defaultWordProgress('2026-12-10T00:00:00.000Z');
-    customProgress.spelling = {
-      box: 3,
-      streak: 4,
-      attempts: 5,
-      correct: 5,
-      nextReviewAt: '2026-12-25T00:00:00.000Z',
-    };
-    const patchRes = await h.json(`/api/words/${ownedId}/progress`, {
-      method: 'PATCH',
-      token: studentToken,
-      body: { progress: customProgress, event: { mode: 'spelling', outcome: 'correct' } },
-    });
-    expect(patchRes.status).toBe(200);
+    // Advance "benevolent" to box 3 via 3 authoritative spelling events
+    let latestSpellingProgress = defaultWordProgress().spelling;
+    for (let i = 0; i < 3; i++) {
+      const patchRes = await h.json<{
+        word: { progress: { spelling: typeof latestSpellingProgress } };
+      }>(`/api/words/${ownedId}/progress`, {
+        method: 'PATCH',
+        token: studentToken,
+        body: { event: { mode: 'spelling', outcome: 'correct' } },
+      });
+      expect(patchRes.status).toBe(200);
+      latestSpellingProgress = patchRes.data.word.progress.spelling;
+    }
+    expect(latestSpellingProgress.box).toBe(3);
 
     // Student already owns "ephemeral" WITH the "Mock Pack" tag -> should be skipped
     await h.json('/api/words', {
@@ -144,13 +144,18 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     expect(bulk.data.updatedWords[0].tags).toEqual(['My Own Tag', 'Mock Pack']);
     expect(bulk.data.skippedCount).toBe(1); // ephemeral already had the tag
 
-    // Verify "benevolent" kept its exact spelling progress and practice_events count remained 1
+    // Verify "benevolent" kept its exact spelling progress and practice_events count remained 3
     const wordsAfter = await h.json<{
-      words: Array<{ id: string; word: string; tags: string[]; progress: typeof customProgress }>;
+      words: Array<{
+        id: string;
+        word: string;
+        tags: string[];
+        progress: { spelling: typeof latestSpellingProgress };
+      }>;
     }>('/api/words', { token: studentToken });
     const ben = wordsAfter.data.words.find((w) => w.word === 'benevolent')!;
     expect(ben.tags).toEqual(['My Own Tag', 'Mock Pack']);
-    expect(ben.progress.spelling).toEqual(customProgress.spelling);
+    expect(ben.progress.spelling).toEqual(latestSpellingProgress);
 
     const stats = await h.json<{
       stats: {
@@ -162,8 +167,8 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     expect(stats.status).toBe(200);
     expect(stats.data.stats.totalWords).toBe(3);
     expect(stats.data.stats.mastery.spelling.mastered).toBe(1);
-    expect(stats.data.stats.byMode.spelling.attempts).toBe(1);
-    expect(stats.data.stats.byMode.spelling.confident).toBe(1);
+    expect(stats.data.stats.byMode.spelling.attempts).toBe(3);
+    expect(stats.data.stats.byMode.spelling.confident).toBe(3);
   });
 
   it('flags both user_words and linked common_words on practice flag, and clears flag on unflag or edit', async () => {
@@ -324,5 +329,45 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     });
     expect(word2001.status).toBe(400);
     expect(word2001.data.error).toContain('2000');
+  });
+
+  it('computes Leitner progress authoritatively on the server from (mode, outcome) ignoring stale client progress', async () => {
+    const h = makeHarness();
+    const student = await h.registerUser('maya', '48291');
+    const token = student.data.token!;
+
+    const created = await h.json<{ word: { id: string } }>('/api/words', {
+      method: 'POST',
+      token,
+      body: sampleWordPayload('resilient'),
+    });
+    const wordId = created.data.word.id;
+
+    // Device A answers correctly -> server moves box 0 -> 1, attempts 0 -> 1
+    const first = await h.json<{
+      word: { progress: { spelling: { box: number; attempts: number; streak: number } } };
+    }>(`/api/words/${wordId}/progress`, {
+      method: 'PATCH',
+      token,
+      body: { event: { mode: 'spelling', outcome: 'correct' } },
+    });
+    expect(first.status).toBe(200);
+    expect(first.data.word.progress.spelling).toMatchObject({ box: 1, attempts: 1, streak: 1 });
+
+    // Device B (stale, still thinking box=0) sends a stale progress object + correct event
+    const staleClientProgress = defaultWordProgress();
+    const second = await h.json<{
+      word: { progress: { spelling: { box: number; attempts: number; streak: number } } };
+    }>(`/api/words/${wordId}/progress`, {
+      method: 'PATCH',
+      token,
+      body: {
+        progress: staleClientProgress,
+        event: { mode: 'spelling', outcome: 'correct' },
+      },
+    });
+    expect(second.status).toBe(200);
+    // Server advances authoritative DB state from box 1 -> 2, attempts 1 -> 2
+    expect(second.data.word.progress.spelling).toMatchObject({ box: 2, attempts: 2, streak: 2 });
   });
 });

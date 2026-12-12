@@ -209,26 +209,19 @@ describe('Worker Admin routes, PIN reset token revocation & Read-Only Preview ze
       token: studentToken,
       body: sampleWordPayload('resilient'),
     });
-    const prog = defaultWordProgress();
-    prog.spelling = {
-      box: 3,
-      streak: 3,
-      attempts: 3,
-      correct: 3,
-      nextReviewAt: '2026-12-20T00:00:00.000Z',
-    };
-    prog.meaning = {
-      box: 3,
-      streak: 3,
-      attempts: 3,
-      correct: 3,
-      nextReviewAt: '2026-12-20T00:00:00.000Z',
-    };
-    await h.json(`/api/words/${uw.data.word.id}/progress`, {
-      method: 'PATCH',
-      token: studentToken,
-      body: { progress: prog, event: { mode: 'spelling', outcome: 'correct' } },
-    });
+    // Advance both spelling and meaning to mastered (box 3) via authoritative practice events
+    for (let i = 0; i < 3; i++) {
+      await h.json(`/api/words/${uw.data.word.id}/progress`, {
+        method: 'PATCH',
+        token: studentToken,
+        body: { event: { mode: 'spelling', outcome: 'correct' } },
+      });
+      await h.json(`/api/words/${uw.data.word.id}/progress`, {
+        method: 'PATCH',
+        token: studentToken,
+        body: { event: { mode: 'meaning', outcome: 'correct' } },
+      });
+    }
 
     const users = await h.json<{
       users: Array<{
@@ -249,7 +242,7 @@ describe('Worker Admin routes, PIN reset token revocation & Read-Only Preview ze
       wordCount: 1,
       spellingMastered: 1,
       meaningMastered: 1,
-      attempts7d: 1,
+      attempts7d: 6,
     });
     expect(liamSummary).toMatchObject({
       username: 'liam',
@@ -263,7 +256,7 @@ describe('Worker Admin routes, PIN reset token revocation & Read-Only Preview ze
       stats: { attempts7d: number; mastery: { spelling: { mastered: number } } };
     }>(`/api/admin/users/${studentId}/stats`, { token: adminToken });
     expect(stats.status).toBe(200);
-    expect(stats.data.stats.attempts7d).toBe(1);
+    expect(stats.data.stats.attempts7d).toBe(6);
     expect(stats.data.stats.mastery.spelling.mastered).toBe(1);
 
     const del = await h.json<{ deleted: boolean }>(`/api/admin/users/${studentId}`, {

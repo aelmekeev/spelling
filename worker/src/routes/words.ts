@@ -1,4 +1,9 @@
 import {
+  updateWordProgressForMode,
+  type PracticeEventMode,
+  type PracticeEventOutcome,
+} from '../../../shared/spacedRepetition.ts';
+import {
   defaultWordProgress,
   LIMITS,
   sanitizePlainText,
@@ -546,8 +551,21 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
       const parsed = await readBoundedJson(request, LIMITS.maxJsonBodyBytes);
       if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
       const body = parsed.data as { progress?: unknown; event?: { mode?: string; outcome?: string } };
-      const progCheck = validateProgress(body?.progress);
-      if (!progCheck.ok) return jsonResponse({ error: progCheck.error }, 400, origin, allowedOrigins);
+
+      const hasValidEvent = Boolean(
+        body?.event &&
+          typeof body.event.mode === 'string' &&
+          typeof body.event.outcome === 'string' &&
+          VALID_MODES.has(body.event.mode) &&
+          VALID_OUTCOMES.has(body.event.outcome)
+      );
+
+      let fallbackProgress: ReturnType<typeof defaultWordProgress> | null = null;
+      if (!hasValidEvent) {
+        const progCheck = validateProgress(body?.progress);
+        if (!progCheck.ok) return jsonResponse({ error: progCheck.error }, 400, origin, allowedOrigins);
+        fallbackProgress = progCheck.value;
+      }
 
       const existingRow = await env.DB.prepare(
         'SELECT * FROM user_words WHERE id = ? AND user_id = ?'
@@ -556,12 +574,25 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         .first<UserWordRow>();
       if (!existingRow) return jsonResponse({ error: 'Word not found.' }, 404, origin, allowedOrigins);
 
+      const existingWord = rowToUserWord(existingRow);
+      const nowDate = new Date();
+      const now = nowDate.toISOString();
+      // Authoritative server-side Leitner transition when practice event (mode, outcome) is provided
+      const nextProgress = hasValidEvent
+        ? updateWordProgressForMode(
+            existingWord.progress,
+            body.event!.mode as PracticeEventMode,
+            body.event!.outcome as PracticeEventOutcome,
+            nowDate
+          )
+        : fallbackProgress!;
+
       if (session.readOnly) {
         return jsonResponse(
           {
             previewOnly: true,
             saved: false,
-            word: { ...rowToUserWord(existingRow), progress: progCheck.value },
+            word: { ...existingWord, progress: nextProgress },
           },
           200,
           origin,
@@ -569,26 +600,19 @@ export async function handleWordRoutes(ctx: AuthedRequestContext): Promise<Respo
         );
       }
 
-      const now = new Date().toISOString();
       await env.DB.prepare(
         'UPDATE user_words SET progress_json = ?, updated_at = ? WHERE id = ? AND user_id = ?'
       )
-        .bind(JSON.stringify(progCheck.value), now, id, session.sub)
+        .bind(JSON.stringify(nextProgress), now, id, session.sub)
         .run();
 
-      if (
-        body.event &&
-        typeof body.event.mode === 'string' &&
-        typeof body.event.outcome === 'string' &&
-        VALID_MODES.has(body.event.mode) &&
-        VALID_OUTCOMES.has(body.event.outcome)
-      ) {
+      if (hasValidEvent) {
         const evId = generateId('ev');
         await env.DB.prepare(
           `INSERT INTO practice_events (id, user_id, user_word_id, word, mode, outcome, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`
         )
-          .bind(evId, session.sub, id, existingRow.word, body.event.mode, body.event.outcome, now)
+          .bind(evId, session.sub, id, existingRow.word, body.event!.mode, body.event!.outcome, now)
           .run();
       }
 

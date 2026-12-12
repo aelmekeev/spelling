@@ -20,24 +20,17 @@ All High, Medium, and data-integrity items have been addressed. Remaining low-pr
 
 ---
 
-## 2. Performance & Scalability Concerns
+## 2. Operational & UX Notes
 
-### 2.1 Client-Side Progress Authority (Low)
-- `PATCH /api/words/:id/progress` validates and stores the client-computed `progress` object. Computing the next Leitner box server-side from `(mode, outcome)` would prevent stale overwrites if a student practices on two devices simultaneously.
-
----
-
-## 3. Operational & UX Notes
-
-### 3.1 Unbounded Audio Caches (Low)
+### 2.1 Unbounded Audio Caches (Low)
 - Neither browser `IndexedDB` (`audio_cache`) nor Cloudflare R2 (`AUDIO_CACHE`) has an eviction policy. Adding an R2 lifecycle rule (e.g. expire objects after 365 days) keeps storage bounded automatically.
 
-### 3.2 Logged-In Student Settings Visibility & Minor Hook Nit (Low)
+### 2.2 Logged-In Student Settings Visibility & Minor Hook Nit (Low)
 - `SettingsDialog.tsx` hides **Voice reader** and **Clear cached audio** for logged-in students (alongside Worker URL settings). Moving those preferences into the Look & Practice card would let students toggle offline device voice or clear local cache without exposing connection settings.
 - `ExplainPractice.tsx:82`: `useCallback` dependency array lists `[settings, word.word, word.definition]` instead of `[settings, word]`.
 
 ---
 
-## 4. Prioritised Action Plan
+## 3. Prioritised Action Plan
 
-- Move Leitner progress updates server-side, add audio cache eviction, and expose voice/cache controls to logged-in students.
+- Add audio cache eviction and expose voice/cache controls to logged-in students.

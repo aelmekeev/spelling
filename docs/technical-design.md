@@ -53,6 +53,7 @@ flowchart LR
 │   ├── auth.ts                 # Username/PIN validation, Web Crypto PBKDF2, HMAC-SHA256 tokens
 │   ├── csp.ts                  # Production Content-Security-Policy meta tag builder
 │   ├── geminiPrompts.ts        # Prompt templates, JSON schemas, response extractors, default models
+│   ├── spacedRepetition.ts     # Shared Leitner box transitions (authoritative on Worker & browser mode)
 │   ├── stats.ts                # Single computeUserStats aggregator (used by Worker & local mode)
 │   ├── validation.ts           # Input sanitisation, word/progress/TTS/explain/enrichment validators
 │   └── wav.ts                  # Base64 decoding & 44-byte RIFF/WAVE header wrapping for PCM16 TTS

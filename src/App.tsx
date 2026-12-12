@@ -341,15 +341,20 @@ export function App() {
       outcome
     );
 
-    // Update local UI state; in Admin Preview mode the backend enforces zero DB writes
+    // Optimistically update local UI state, then reconcile with authoritative server progress
     setWords((prev) =>
       prev.map((w) => (w.id === current.word.id ? { ...w, progress: nextProgress } : w))
     );
     try {
-      await saveWordProgress(settings, current.word, nextProgress, {
+      const saved = await saveWordProgress(settings, current.word, nextProgress, {
         mode: current.mode,
         outcome,
       });
+      if (saved?.progress) {
+        setWords((prev) =>
+          prev.map((w) => (w.id === current.word.id ? { ...w, progress: saved.progress } : w))
+        );
+      }
     } catch {
       // Non-blocking during practice
     }
