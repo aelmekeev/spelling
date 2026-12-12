@@ -233,7 +233,7 @@ export function AdminDashboard({
     });
     setStatusMsg(
       existingId
-        ? `Saved "${saved.word}" and marked as Admin curated.`
+        ? `Saved "${saved.word}", marked as Admin curated, and synced to student notebooks.`
         : `Added "${saved.word}" to the common word database.`
     );
   };

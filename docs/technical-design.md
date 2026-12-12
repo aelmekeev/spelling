@@ -188,7 +188,7 @@ All routes except `/api/health`, `/api/auth/config`, `/api/auth/register`, and `
 | `POST /api/common-words/:id/flag` | Auth (dry-run in Preview) | Marks a common word `flagged = 1` with reason & reporter username. |
 | `GET /api/common-words` | Admin | Lists up to 2,000 common words (flagged first, then newest). |
 | `POST /api/common-words` | Admin | Creates an Admin-curated common word. |
-| `PUT /api/common-words/:id` | Admin | Updates a common word, clears flags, marks `curated_by_admin = 1`. |
+| `PUT /api/common-words/:id` | Admin | Updates a common word, clears flags, marks `curated_by_admin = 1`, syncs `common_word_tags`, and automatically propagates content updates (and clears student flags) across linked/matching `user_words` while strictly preserving each student's `progress_json` and `tags_json`. |
 | `DELETE /api/common-words/:id` | Admin | Deletes a common word (does not remove existing users' personal copies). |
 
 ### Admin User Management (`worker/src/routes/admin.ts`)

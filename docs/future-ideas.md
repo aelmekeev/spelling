@@ -45,13 +45,10 @@ The UK 11+ (GL Assessment & CEM) heavily tests vocabulary *in context* and word 
 ### 3.2 Personal Notes / Mnemonics & Custom Sentences *(Medium Impact · Small Effort)*
 - **What**: Let students add a personal memory hook (*"My tip: two c's and two m's in accommodate — big enough for two couples!"*) that displays during review feedback and survives any future shared-dictionary updates.
 
-### 3.3 Sync Updates from Admin-Curated Common Words *(Medium Impact · Medium Effort)*
-- **What**: Currently, when Admin fixes a typo or improves definitions/distractors in `common_words`, existing students' personal copies in `user_words` keep the old text. Add an opt-in **"Refresh from shared dictionary"** action (per word or bulk for unchanged fields) that updates definitions/distractors while strictly preserving the student's `progress` and `tags`.
-
-### 3.4 Print-Friendly Study Sheet / Flashcard Export *(Medium Impact · Small Effort)*
+### 3.3 Print-Friendly Study Sheet / Flashcard Export *(Medium Impact · Small Effort)*
 - **What**: A clean `@media print` view from the Words tab (respecting the current Tag or Progress filter, e.g., *All "Learning" words in Week 6*) that prints a neat two-column paper worksheet or foldable Look-Cover-Write-Check sheet for screen-free revision.
 
-### 3.5 Bulk Tag Management & Multi-Select in Words Tab *(Low–Medium Impact · Small Effort)*
+### 3.4 Bulk Tag Management & Multi-Select in Words Tab *(Low–Medium Impact · Small Effort)*
 - **What**: Allow selecting multiple words (or all filtered words) to add/remove a tag or reset progress in one action.
 
 ---

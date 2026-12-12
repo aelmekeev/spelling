@@ -4,10 +4,74 @@ import {
   validateId,
   validateWordPayload,
   validateWordText,
+  type ValidatedWordInput,
 } from '../../../shared/validation.ts';
 import { buildSyncCommonWordTagsStatements, rowToCommonWord } from '../dbHelpers.ts';
 import { generateId, jsonResponse, readBoundedJson } from '../http.ts';
 import type { AuthedRequestContext, CommonWordRow } from '../types.ts';
+
+/**
+ * Builds a D1 statement that automatically propagates curated `common_words`
+ * content updates to linked (and matching unlinked) `user_words` rows while
+ * strictly preserving each student's `progress_json` and personal `tags_json`,
+ * clearing any student flag now that Admin has fixed the word, and guarding
+ * against unique-index collisions if a student separately owns the renamed word.
+ */
+function buildSyncUserWordsFromCommonStatement(
+  db: D1Database,
+  commonWordId: string,
+  validated: ValidatedWordInput,
+  matchWordLowers: [string, string],
+  now: string
+): D1PreparedStatement {
+  const newWordLower = validated.word.trim().toLowerCase();
+  return db
+    .prepare(
+      `UPDATE user_words SET
+         common_word_id = ?,
+         word = CASE
+           WHEN NOT EXISTS (
+             SELECT 1 FROM user_words uw2
+             WHERE uw2.user_id = user_words.user_id
+               AND uw2.id != user_words.id
+               AND LOWER(TRIM(uw2.word)) = ?
+           ) THEN ?
+           ELSE word
+         END,
+         part_of_speech = ?,
+         syllables = ?,
+         definition = ?,
+         definitions_json = ?,
+         example_sentences_json = ?,
+         distractors_json = ?,
+         synonyms_json = ?,
+         antonyms_json = ?,
+         spelling_tip = ?,
+         flagged = 0,
+         flagged_at = NULL,
+         updated_at = ?
+       WHERE common_word_id = ?
+          OR (common_word_id IS NULL AND LOWER(TRIM(word)) IN (?, ?))`
+    )
+    .bind(
+      commonWordId,
+      newWordLower,
+      validated.word,
+      validated.partOfSpeech,
+      validated.syllables,
+      validated.definition,
+      JSON.stringify(validated.definitions),
+      JSON.stringify(validated.exampleSentences),
+      JSON.stringify(validated.distractors),
+      JSON.stringify(validated.synonyms),
+      JSON.stringify(validated.antonyms),
+      validated.spellingTip,
+      now,
+      commonWordId,
+      matchWordLowers[0],
+      matchWordLowers[1]
+    );
+}
 
 export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise<Response | null> {
   const { request, env, url, pathname, origin, allowedOrigins, session } = ctx;
@@ -157,8 +221,9 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
 
     const now = new Date().toISOString();
     const id = generateId('cw');
+    let syncedUserWordsCount = 0;
     try {
-      await env.DB.batch([
+      const batchResults = await env.DB.batch([
         env.DB.prepare(
           `INSERT INTO common_words (
             id, word, word_lower, part_of_speech, syllables, definition, definitions_json,
@@ -185,7 +250,16 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
           now
         ),
         ...buildSyncCommonWordTagsStatements(env.DB, id, validated.value.tags),
+        buildSyncUserWordsFromCommonStatement(
+          env.DB,
+          id,
+          validated.value,
+          [wordLower, wordLower],
+          now
+        ),
       ]);
+      const syncResult = batchResults[batchResults.length - 1];
+      syncedUserWordsCount = Number(syncResult?.meta?.changes ?? 0);
     } catch (err) {
       if (err instanceof Error && /UNIQUE constraint failed/i.test(err.message)) {
         return jsonResponse(
@@ -200,7 +274,12 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
     const created = await env.DB.prepare('SELECT * FROM common_words WHERE id = ?')
       .bind(id)
       .first<CommonWordRow>();
-    return jsonResponse({ word: created ? rowToCommonWord(created) : null }, 201, origin, allowedOrigins);
+    return jsonResponse(
+      { word: created ? rowToCommonWord(created) : null, syncedUserWordsCount },
+      201,
+      origin,
+      allowedOrigins
+    );
   }
 
   const commonWordMatch = /^\/api\/common-words\/([^/]+)$/.exec(pathname);
@@ -217,6 +296,14 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
       if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status, origin, allowedOrigins);
       const validated = validateWordPayload(parsed.data);
       if (!validated.ok) return jsonResponse({ error: validated.error }, 400, origin, allowedOrigins);
+      const existingRow = await env.DB.prepare(
+        'SELECT id, word_lower FROM common_words WHERE id = ?'
+      )
+        .bind(id)
+        .first<{ id: string; word_lower: string }>();
+      if (!existingRow) {
+        return jsonResponse({ error: 'Common word not found.' }, 404, origin, allowedOrigins);
+      }
       const wordLower = validated.value.word.toLowerCase();
       const conflict = await env.DB.prepare(
         'SELECT id FROM common_words WHERE word_lower = ? AND id != ?'
@@ -232,15 +319,15 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
         );
       }
       const now = new Date().toISOString();
-      const res = await env.DB.prepare(
-        `UPDATE common_words SET
-          word = ?, word_lower = ?, part_of_speech = ?, syllables = ?, definition = ?, definitions_json = ?,
-          example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
-          antonyms_json = ?, spelling_tip = ?, tags_json = ?, curated_by_admin = 1,
-          flagged = 0, flag_reason = '', flagged_by = '', flagged_at = NULL, updated_at = ?
-         WHERE id = ?`
-      )
-        .bind(
+      const batchResults = await env.DB.batch([
+        env.DB.prepare(
+          `UPDATE common_words SET
+            word = ?, word_lower = ?, part_of_speech = ?, syllables = ?, definition = ?, definitions_json = ?,
+            example_sentences_json = ?, distractors_json = ?, synonyms_json = ?,
+            antonyms_json = ?, spelling_tip = ?, tags_json = ?, curated_by_admin = 1,
+            flagged = 0, flag_reason = '', flagged_by = '', flagged_at = NULL, updated_at = ?
+           WHERE id = ?`
+        ).bind(
           validated.value.word,
           wordLower,
           validated.value.partOfSpeech,
@@ -255,16 +342,27 @@ export async function handleCommonWordRoutes(ctx: AuthedRequestContext): Promise
           JSON.stringify(validated.value.tags),
           now,
           id
-        )
-        .run();
-      if ((res.meta?.changes ?? 0) === 0) {
-        return jsonResponse({ error: 'Common word not found.' }, 404, origin, allowedOrigins);
-      }
-      await env.DB.batch(buildSyncCommonWordTagsStatements(env.DB, id, validated.value.tags));
+        ),
+        ...buildSyncCommonWordTagsStatements(env.DB, id, validated.value.tags),
+        buildSyncUserWordsFromCommonStatement(
+          env.DB,
+          id,
+          validated.value,
+          [existingRow.word_lower, wordLower],
+          now
+        ),
+      ]);
+      const syncResult = batchResults[batchResults.length - 1];
+      const syncedUserWordsCount = Number(syncResult?.meta?.changes ?? 0);
       const updated = await env.DB.prepare('SELECT * FROM common_words WHERE id = ?')
         .bind(id)
         .first<CommonWordRow>();
-      return jsonResponse({ word: updated ? rowToCommonWord(updated) : null }, 200, origin, allowedOrigins);
+      return jsonResponse(
+        { word: updated ? rowToCommonWord(updated) : null, syncedUserWordsCount },
+        200,
+        origin,
+        allowedOrigins
+      );
     }
 
     if (request.method === 'DELETE') {
