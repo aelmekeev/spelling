@@ -202,6 +202,7 @@ describe('Worker Admin routes, PIN reset token revocation & Read-Only Preview ze
     const student = await h.registerUser('maya', '48291');
     const studentToken = student.data.token!;
     const studentId = student.data.user!.id;
+    const secondStudent = await h.registerUser('liam', '12345');
 
     const uw = await h.json<{ word: { id: string } }>('/api/words', {
       method: 'POST',
@@ -216,6 +217,13 @@ describe('Worker Admin routes, PIN reset token revocation & Read-Only Preview ze
       correct: 3,
       nextReviewAt: '2026-12-20T00:00:00.000Z',
     };
+    prog.meaning = {
+      box: 3,
+      streak: 3,
+      attempts: 3,
+      correct: 3,
+      nextReviewAt: '2026-12-20T00:00:00.000Z',
+    };
     await h.json(`/api/words/${uw.data.word.id}/progress`, {
       method: 'PATCH',
       token: studentToken,
@@ -223,15 +231,32 @@ describe('Worker Admin routes, PIN reset token revocation & Read-Only Preview ze
     });
 
     const users = await h.json<{
-      users: Array<{ id: string; username: string; wordCount: number; spellingMastered: number; attempts7d: number }>;
+      users: Array<{
+        id: string;
+        username: string;
+        wordCount: number;
+        spellingMastered: number;
+        meaningMastered: number;
+        attempts7d: number;
+      }>;
     }>('/api/admin/users', { token: adminToken });
     expect(users.status).toBe(200);
-    expect(users.data.users[0]).toMatchObject({
+    const mayaSummary = users.data.users.find((u) => u.id === studentId);
+    const liamSummary = users.data.users.find((u) => u.id === secondStudent.data.user!.id);
+    expect(mayaSummary).toMatchObject({
       id: studentId,
       username: 'maya',
       wordCount: 1,
       spellingMastered: 1,
+      meaningMastered: 1,
       attempts7d: 1,
+    });
+    expect(liamSummary).toMatchObject({
+      username: 'liam',
+      wordCount: 0,
+      spellingMastered: 0,
+      meaningMastered: 0,
+      attempts7d: 0,
     });
 
     const stats = await h.json<{
@@ -248,7 +273,7 @@ describe('Worker Admin routes, PIN reset token revocation & Read-Only Preview ze
     expect(del.status).toBe(200);
     expect(del.data.deleted).toBe(true);
 
-    expect((h.rawDb.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number }).cnt).toBe(0);
+    expect((h.rawDb.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number }).cnt).toBe(1);
     expect((h.rawDb.prepare('SELECT COUNT(*) AS cnt FROM user_words').get() as { cnt: number }).cnt).toBe(0);
     expect(
       (h.rawDb.prepare('SELECT COUNT(*) AS cnt FROM practice_events').get() as { cnt: number }).cnt

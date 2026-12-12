@@ -22,10 +22,7 @@ All High, Medium, and data-integrity items have been addressed. Remaining low-pr
 
 ## 2. Performance & Scalability Concerns
 
-### 2.1 N+1 Queries on `GET /api/admin/users` (Low)
-- `worker/src/routes/admin.ts` runs 2 D1 queries per user inside `Promise.all`. Fine for small family usage (< 20 users); if expanding to larger groups, replace with a single SQL aggregation query.
-
-### 2.2 Client-Side Progress Authority (Low)
+### 2.1 Client-Side Progress Authority (Low)
 - `PATCH /api/words/:id/progress` validates and stores the client-computed `progress` object. Computing the next Leitner box server-side from `(mode, outcome)` would prevent stale overwrites if a student practices on two devices simultaneously.
 
 ---
@@ -43,4 +40,4 @@ All High, Medium, and data-integrity items have been addressed. Remaining low-pr
 
 ## 4. Prioritised Action Plan
 
-- Eliminate N+1 queries on `GET /api/admin/users`, move Leitner progress updates server-side, add audio cache eviction, and expose voice/cache controls to logged-in students.
+- Move Leitner progress updates server-side, add audio cache eviction, and expose voice/cache controls to logged-in students.

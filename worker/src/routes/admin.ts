@@ -1,10 +1,6 @@
 import { hashPin, signSessionToken, validateFiveDigitPin } from '../../../shared/auth.ts';
 import { validateId } from '../../../shared/validation.ts';
-import {
-  countSignupsTodayUtc,
-  loadUserStatsFromD1,
-  safeParse,
-} from '../dbHelpers.ts';
+import { countSignupsTodayUtc, loadUserStatsFromD1 } from '../dbHelpers.ts';
 import { jsonResponse, readBoundedJson } from '../http.ts';
 import type { AuthedRequestContext } from '../types.ts';
 
@@ -18,52 +14,64 @@ export async function handleAdminRoutes(ctx: AuthedRequestContext): Promise<Resp
   }
 
   if (pathname === '/api/admin/users' && request.method === 'GET') {
-    const usersRes = await env.DB.prepare(
-      'SELECT id, username, created_at, last_login_at FROM users ORDER BY created_at DESC'
-    ).all<{ id: string; username: string; created_at: string; last_login_at: string | null }>();
     const cutoff7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
-    const users = await Promise.all(
-      (usersRes.results ?? []).map(async (u) => {
-        const [wordsRes, evRow] = await Promise.all([
-          env.DB.prepare('SELECT progress_json FROM user_words WHERE user_id = ?')
-            .bind(u.id)
-            .all<{ progress_json: string }>(),
-          env.DB.prepare(
-            'SELECT COUNT(*) AS cnt FROM practice_events WHERE user_id = ? AND created_at >= ?'
-          )
-            .bind(u.id, cutoff7d)
-            .first<{ cnt: number }>(),
-        ]);
-        let spellingMastered = 0;
-        let meaningMastered = 0;
-        for (const w of wordsRes.results ?? []) {
-          const p = safeParse<{ spelling?: { box?: number }; meaning?: { box?: number } }>(
-            w.progress_json,
-            {}
-          );
-          if ((p.spelling?.box ?? 0) >= 3) spellingMastered += 1;
-          if ((p.meaning?.box ?? 0) >= 3) meaningMastered += 1;
-        }
-        return {
-          id: u.id,
-          username: u.username,
-          wordCount: (wordsRes.results ?? []).length,
-          spellingMastered,
-          meaningMastered,
-          attempts7d: Number(evRow?.cnt ?? 0),
-          createdAt: u.created_at,
-          lastLoginAt: u.last_login_at || undefined,
-        };
-      })
-    );
-
-    const [flaggedRow, usedToday] = await Promise.all([
+    const [usersRes, flaggedRow, usedToday] = await Promise.all([
+      env.DB.prepare(
+        `SELECT
+           u.id,
+           u.username,
+           u.created_at,
+           u.last_login_at,
+           COALESCE(w.word_count, 0) AS word_count,
+           COALESCE(w.spelling_mastered, 0) AS spelling_mastered,
+           COALESCE(w.meaning_mastered, 0) AS meaning_mastered,
+           COALESCE(e.attempts_7d, 0) AS attempts_7d
+         FROM users u
+         LEFT JOIN (
+           SELECT
+             user_id,
+             COUNT(*) AS word_count,
+             SUM(CASE WHEN json_valid(progress_json) AND COALESCE(CAST(json_extract(progress_json, '$.spelling.box') AS INTEGER), 0) >= 3 THEN 1 ELSE 0 END) AS spelling_mastered,
+             SUM(CASE WHEN json_valid(progress_json) AND COALESCE(CAST(json_extract(progress_json, '$.meaning.box') AS INTEGER), 0) >= 3 THEN 1 ELSE 0 END) AS meaning_mastered
+           FROM user_words
+           GROUP BY user_id
+         ) w ON w.user_id = u.id
+         LEFT JOIN (
+           SELECT user_id, COUNT(*) AS attempts_7d
+           FROM practice_events
+           WHERE created_at >= ?
+           GROUP BY user_id
+         ) e ON e.user_id = u.id
+         ORDER BY u.created_at DESC`
+      )
+        .bind(cutoff7d)
+        .all<{
+          id: string;
+          username: string;
+          created_at: string;
+          last_login_at: string | null;
+          word_count: number;
+          spelling_mastered: number;
+          meaning_mastered: number;
+          attempts_7d: number;
+        }>(),
       env.DB.prepare('SELECT COUNT(*) AS cnt FROM common_words WHERE flagged = 1').first<{
         cnt: number;
       }>(),
       countSignupsTodayUtc(env.DB),
     ]);
+
+    const users = (usersRes.results ?? []).map((u) => ({
+      id: u.id,
+      username: u.username,
+      wordCount: Number(u.word_count ?? 0),
+      spellingMastered: Number(u.spelling_mastered ?? 0),
+      meaningMastered: Number(u.meaning_mastered ?? 0),
+      attempts7d: Number(u.attempts_7d ?? 0),
+      createdAt: u.created_at,
+      lastLoginAt: u.last_login_at || undefined,
+    }));
 
     return jsonResponse(
       {
