@@ -55,6 +55,8 @@
 
 ## 4. Practice Modes
 
+- **Introduce New Words First** (`NewWordIntroCard.tsx`, enabled by default via Settings → *Introduce brand-new words with a short study card before testing*): Before quizzing a brand-new word (`attempts === 0` across all tracks) for the first time, shows a calm study preview card with the word, syllables, pronunciation (**Say word** / **Hear in a sentence**), meanings, example sentence, and spelling tip, advancing into the quiz card on **I’m ready — test me** (or `Enter`).
+
 ### 4.1 Spelling Mode (`SpellingPractice.tsx` + `CustomKeyboard.tsx`)
 - **Anti-hint design**: Uses a non-editable letter tile display + a custom on-screen keyboard (QWERTY or ABC, plus hardware keyboard support) so iPadOS/iOS never opens QuickType predictions, autocorrect, or red spellcheck underlines. Diacritics on UK loanwords (e.g. `crèche`, `café`, `naïve`, `façade`) are normalised during matching and diffing so plain A–Z letters (`creche`, `cafe`) are accepted without leaking accented-key hints.
 - **Bottom-anchored keyboard**: Docked with `position: fixed; bottom: 0` (respecting iOS safe-area insets) so wrapping long words, opening hints, or showing diff feedback never causes keys to jump.
@@ -181,7 +183,7 @@ Reused identically for both a student's own **Stats** tab and Admin's **View sta
   - Reading speed (`0.70×` – `1.15×`)
   - Default session length (`5`, `8`, `10`, `15`)
   - Daily study goal (`10`, `15`, `20`, `30`, `40`, `50` words/day; default `30`)
-  - Toggles: Auto-play word audio, Show blank letter slots, Require retype on mistake, Show synonyms & antonyms on reveal
+  - Toggles: Auto-play word audio, Show blank letter slots, Require retype on mistake, Show synonyms & antonyms on reveal, Introduce brand-new words with a short study card before testing (default on)
   - Voice reader (`gemini-with-fallback` vs `browser-only`) and **Clear cached audio** (device IndexedDB cache)
 - **Storage, Sync & Gemini AI** (shown to Admin or when signed out / browser-only):
   - Backend mode (`remote-server` vs `local-browser`), Server/Worker URL + **Test connection**, and Gemini API key & models (local mode).

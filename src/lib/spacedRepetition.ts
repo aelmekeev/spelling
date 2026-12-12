@@ -18,6 +18,14 @@ export {
   type PracticeEventMode,
 };
 
+export function isBrandNewWord(word: Pick<WordEntry, 'progress'>): boolean {
+  return (
+    word.progress.spelling.attempts === 0 &&
+    word.progress.meaning.attempts === 0 &&
+    word.progress.explain.attempts === 0
+  );
+}
+
 export function formatPracticeModeLabel(mode: PracticeEventMode): string {
   switch (mode) {
     case 'spelling':

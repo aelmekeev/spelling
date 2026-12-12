@@ -44,10 +44,18 @@ describe('SettingsDialog visibility by role', () => {
     expect(screen.queryByLabelText('Connection mode')).toBeNull();
     expect(screen.queryByLabelText('Cloudflare Worker URL')).toBeNull();
 
-    // Student can switch to offline device voice and save
+    // Student can switch to offline device voice, toggle off Introduce New Words First, and save
+    const introToggle = screen.getByLabelText(
+      /Introduce brand-new words with a short study card before testing/i
+    ) as HTMLInputElement;
+    expect(introToggle.checked).toBe(true);
+    fireEvent.click(introToggle);
+
     fireEvent.change(voiceSelect, { target: { value: 'browser-only' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ ttsProvider: 'browser-only' }));
+    expect(onSave).toHaveBeenCalledWith(
+      expect.objectContaining({ ttsProvider: 'browser-only', introduceNewWordsFirst: false })
+    );
   });
 
   it('shows both Look & Practice and Storage/Sync settings for Admin', () => {

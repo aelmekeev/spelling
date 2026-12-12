@@ -29,10 +29,7 @@ The UK 11+ (GL Assessment & CEM) heavily tests vocabulary *in context* and word 
 - **What**: Track *which* wrong spelling patterns or wrong meaning choices a student picks most often (e.g. consistently dropping a double `c` in *accommodate* or confusing *intrepid* with *timid*).
 - Surface a short note in the Admin/Student Stats view (*"Common spelling traps: double letters, -ible/-able"*), and re-introduce previously missed distractors in later Meaning sessions until conquered.
 
-### 2.2 "Introduce New Words First" Study Step *(Medium Impact · Small Effort)*
-- **What**: Before testing a brand-new word (`attempts === 0`) for the first time, optionally show a 5-second calm preview card (word + pronunciation + primary meaning + example sentence + spelling tip) so the student learns *before* being quizzed, rather than guessing blindly on attempt #1.
-
-### 2.3 Word Families & Roots / Prefixes / Suffixes *(Medium Impact · Medium Effort)*
+### 2.2 Word Families & Roots / Prefixes / Suffixes *(Medium Impact · Medium Effort)*
 - **What**: Add an optional `wordRoot` / `morphology` note (e.g., *bene-* = good + *-volent* = wishing) generated alongside enrichment. Helps 10-year-olds decode *unseen* 11+ words on exam day.
 
 ---

@@ -79,7 +79,7 @@ flowchart LR
 │   │       ├── directGemini.ts # Direct browser -> Gemini calls with localStorage ai-limits enforcement
 │   │       ├── indexedDb.ts    # IndexedDB wrapper (words store + audio_cache store)
 │   │       └── session.ts      # localStorage persistence for signed Bearer token & adminBackup
-│   └── components/             # UI components (Header, HomeDashboard, Spelling/Meaning/Cloze/Explain,
+│   └── components/             # UI components (Header, HomeDashboard, NewWordIntroCard, Spelling/Meaning/Cloze/Explain,
 │                               # CustomKeyboard, WordLibrary, WordEditorDialog, AddByTagDialog,
 │                               # StatsView, StudyRhythmCard, AdminDashboard, AdminBulkAddDialog, AuthScreen,
 │                               # SettingsDialog, SessionSummary, ModalDialog)

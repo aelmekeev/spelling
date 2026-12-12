@@ -145,6 +145,7 @@ export interface AppSettings {
   showWordLengthSlots: boolean;
   requireRetypeOnMistake: boolean;
   showSynonymsOnReveal: boolean;
+  introduceNewWordsFirst: boolean;
   keyboardLayout: KeyboardLayout;
   defaultSessionSize: number;
   dailyGoal: number;
@@ -183,6 +184,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showWordLengthSlots: false,
   requireRetypeOnMistake: true,
   showSynonymsOnReveal: true,
+  introduceNewWordsFirst: true,
   keyboardLayout: 'qwerty',
   defaultSessionSize: 8,
   dailyGoal: DEFAULT_DAILY_GOAL,

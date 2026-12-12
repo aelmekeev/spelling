@@ -3,6 +3,7 @@ import { defaultWordProgress } from '../shared/validation.ts';
 import {
   buildPracticeSession,
   computeLibraryStats,
+  isBrandNewWord,
   updateWordProgressForMode,
 } from '../src/lib/spacedRepetition.ts';
 import { createStarterWords } from '../src/lib/starterWords.ts';
@@ -128,5 +129,25 @@ describe('spaced repetition', () => {
     });
     expect(clozeCards.length).toBe(words.length - 1);
     expect(clozeCards.some((c) => c.word.id === words[0].id)).toBe(false);
+  });
+
+  it('detects brand-new words only when attempts are 0 across all tracks', () => {
+    const [word] = createStarterWords();
+    expect(isBrandNewWord(word)).toBe(true);
+
+    const afterSpelling = {
+      ...word,
+      progress: updateWordProgressForMode(word.progress, 'spelling', 'correct'),
+    };
+    expect(isBrandNewWord(afterSpelling)).toBe(false);
+
+    const afterExplain = {
+      ...word,
+      progress: {
+        ...word.progress,
+        explain: { attempts: 1, lastVerdict: 'almost' as const },
+      },
+    };
+    expect(isBrandNewWord(afterExplain)).toBe(false);
   });
 });

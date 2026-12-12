@@ -213,6 +213,14 @@ export function SettingsDialog({
             />
             <span>Show synonyms &amp; antonyms after answering Meaning cards</span>
           </label>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              checked={draft.introduceNewWordsFirst}
+              onChange={(e) => update('introduceNewWordsFirst', e.target.checked)}
+            />
+            <span>Introduce brand-new words with a short study card before testing</span>
+          </label>
         </div>
 
         <div className="field-group">

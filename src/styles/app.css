@@ -1379,6 +1379,55 @@ dialog.app-dialog::backdrop {
   gap: 10px;
 }
 
+.intro-word-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.intro-word-details {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+}
+
+.intro-detail-label {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.intro-detail-meaning {
+  margin: 4px 0 0;
+  font-size: 1.04rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.intro-detail-sentence {
+  margin: 4px 0 0;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 1.06rem;
+  line-height: 1.48;
+  color: var(--ink);
+}
+
+.intro-word-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
 .form-grid-2 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

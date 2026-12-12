@@ -8,6 +8,7 @@ import { ExplainPractice } from './components/ExplainPractice.tsx';
 import { Header, type ActiveTab } from './components/Header.tsx';
 import { HomeDashboard } from './components/HomeDashboard.tsx';
 import { MeaningPractice } from './components/MeaningPractice.tsx';
+import { NewWordIntroCard } from './components/NewWordIntroCard.tsx';
 import { SessionSummary } from './components/SessionSummary.tsx';
 import { SettingsDialog } from './components/SettingsDialog.tsx';
 import { SpellingPractice } from './components/SpellingPractice.tsx';
@@ -15,7 +16,11 @@ import { StatsView } from './components/StatsView.tsx';
 import { WordEditorDialog } from './components/WordEditorDialog.tsx';
 import { WordLibrary } from './components/WordLibrary.tsx';
 import { prewarmWordListAudio, stopSpeaking } from './lib/audio.ts';
-import { buildPracticeSession, updateWordProgressForMode } from './lib/spacedRepetition.ts';
+import {
+  buildPracticeSession,
+  isBrandNewWord,
+  updateWordProgressForMode,
+} from './lib/spacedRepetition.ts';
 import { createStarterWords } from './lib/starterWords.ts';
 import {
   deleteWord,
@@ -77,6 +82,7 @@ export function App() {
   const [sessionIndex, setSessionIndex] = useState(0);
   const [sessionResults, setSessionResults] = useState<SessionResultItem[]>([]);
   const [sessionDone, setSessionDone] = useState(false);
+  const [introducedWordIds, setIntroducedWordIds] = useState<Set<string>>(() => new Set());
   const [lastSessionConfig, setLastSessionConfig] = useState<LastSessionConfig>({
     mode: 'spelling',
     count: 8,
@@ -333,6 +339,7 @@ export function App() {
     setSessionIndex(0);
     setSessionResults([]);
     setSessionDone(false);
+    setIntroducedWordIds(new Set());
     setActiveTab('practice');
   };
 
@@ -342,6 +349,7 @@ export function App() {
     setSessionIndex(0);
     setSessionResults([]);
     setSessionDone(false);
+    setIntroducedWordIds(new Set());
   };
 
   const handleCardComplete = async (
@@ -580,7 +588,23 @@ export function App() {
                 onBackHome={exitSession}
               />
             ) : currentCard ? (
-              currentCard.mode === 'spelling' ? (
+              settings.introduceNewWordsFirst &&
+              isBrandNewWord(currentCard.word) &&
+              !introducedWordIds.has(currentCard.word.id) ? (
+                <NewWordIntroCard
+                  key={`intro-${currentCard.word.id}-${sessionIndex}`}
+                  word={currentCard.word}
+                  mode={currentCard.mode}
+                  settings={settings}
+                  onReady={() =>
+                    setIntroducedWordIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(currentCard.word.id);
+                      return next;
+                    })
+                  }
+                />
+              ) : currentCard.mode === 'spelling' ? (
                 <SpellingPractice
                   key={`${currentCard.word.id}-${sessionIndex}`}
                   word={currentCard.word}
