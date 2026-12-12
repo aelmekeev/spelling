@@ -161,6 +161,25 @@ export function SettingsDialog({
           </div>
         </div>
 
+        <div className="field-group">
+          <label htmlFor="set-daily-goal" className="field-label">
+            Daily study goal
+          </label>
+          <select
+            id="set-daily-goal"
+            className="select-input"
+            value={draft.dailyGoal}
+            onChange={(e) => update('dailyGoal', Number(e.target.value))}
+          >
+            <option value={10}>10 words / day</option>
+            <option value={15}>15 words / day</option>
+            <option value={20}>20 words / day</option>
+            <option value={30}>30 words / day (recommended)</option>
+            <option value={40}>40 words / day</option>
+            <option value={50}>50 words / day</option>
+          </select>
+        </div>
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           <label className="checkbox-row">
             <input

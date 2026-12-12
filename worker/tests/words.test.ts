@@ -411,9 +411,10 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     expect(clozeSpell.data.word.progress.spelling.box).toBe(1);
     expect(clozeSpell.data.word.progress.meaning.box).toBe(3);
 
-    // /api/stats rolls cloze_choice into byMode.meaning and cloze_spelling into byMode.spelling
+    // /api/stats rolls cloze_choice into byMode.meaning, cloze_spelling into byMode.spelling, and returns 7-day dailyActivity
     const stats = await h.json<{
       stats: {
+        dailyActivity: Array<{ date: string; count: number }>;
         byMode: {
           spelling: { attempts: number; confident: number };
           meaning: { attempts: number; confident: number };
@@ -423,5 +424,7 @@ describe('Worker student words, IDOR isolation, flagging, stats & bulk-from-tag 
     expect(stats.status).toBe(200);
     expect(stats.data.stats.byMode.meaning).toMatchObject({ attempts: 3, confident: 3 });
     expect(stats.data.stats.byMode.spelling).toMatchObject({ attempts: 1, confident: 1 });
+    expect(stats.data.stats.dailyActivity.length).toBe(7);
+    expect(stats.data.stats.dailyActivity[6]?.count).toBe(4);
   });
 });

@@ -15,6 +15,14 @@ export interface StatsPracticeEvent {
   createdAt: string;
 }
 
+export const DEFAULT_DAILY_GOAL = 30;
+
+export interface DailyStudyPoint {
+  /** UTC calendar date in YYYY-MM-DD format */
+  date: string;
+  count: number;
+}
+
 export interface ComputedUserStats {
   totalWords: number;
   mastery: {
@@ -23,6 +31,8 @@ export interface ComputedUserStats {
   };
   attempts7d: number;
   attempts30d: number;
+  /** Last 7 UTC calendar days ordered oldest -> today */
+  dailyActivity: DailyStudyPoint[];
   byMode: {
     spelling: { attempts: number; confident: number; hinted: number; missed: number };
     meaning: { attempts: number; confident: number; hinted: number; missed: number };
@@ -55,12 +65,48 @@ export interface StatsEventAggregates {
   attempts7d: number;
   attempts30d: number;
   modeOutcomes: ModeOutcomeCount[];
+  /** Optional map/list of YYYY-MM-DD -> practice card counts for the last 7 days */
+  dailyCounts?: DailyStudyPoint[];
+}
+
+export function utcDateKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/**
+ * Builds a contiguous N-day study series ending on `nowMs` (ordered oldest -> today),
+ * filling missed days with `count: 0`.
+ */
+export function buildDailyActivitySeries(
+  counts: ReadonlyArray<DailyStudyPoint> | ReadonlyMap<string, number>,
+  nowMs = Date.now(),
+  days = 7
+): DailyStudyPoint[] {
+  const byDate = new Map<string, number>();
+  if (Array.isArray(counts)) {
+    for (const item of counts) {
+      byDate.set(item.date, Math.max(0, Math.trunc(Number(item.count) || 0)));
+    }
+  } else {
+    for (const [date, count] of (counts as ReadonlyMap<string, number>).entries()) {
+      byDate.set(date, Math.max(0, Math.trunc(Number(count) || 0)));
+    }
+  }
+
+  const dayMs = 24 * 60 * 60 * 1000;
+  const series: DailyStudyPoint[] = [];
+  for (let offset = days - 1; offset >= 0; offset -= 1) {
+    const date = utcDateKey(nowMs - offset * dayMs);
+    series.push({ date, count: byDate.get(date) ?? 0 });
+  }
+  return series;
 }
 
 export function buildUserStatsFromAggregates(
   words: StatsWordLike[],
   aggregates: StatsEventAggregates,
-  recentEvents: StatsPracticeEvent[]
+  recentEvents: StatsPracticeEvent[],
+  nowMs = Date.now()
 ): ComputedUserStats {
   const mastery = {
     spelling: { new: 0, learning: 0, familiar: 0, mastered: 0 },
@@ -132,6 +178,7 @@ export function buildUserStatsFromAggregates(
     mastery,
     attempts7d: Math.max(0, Math.trunc(Number(aggregates.attempts7d) || 0)),
     attempts30d: Math.max(0, Math.trunc(Number(aggregates.attempts30d) || 0)),
+    dailyActivity: buildDailyActivitySeries(aggregates.dailyCounts ?? [], nowMs, 7),
     byMode,
     trickyWords: trickyWords.slice(0, 12),
     recentEvents: recentEvents.slice(0, 25).map((ev) => ({
@@ -155,11 +202,14 @@ export function computeUserStats(
   let attempts30d = 0;
 
   const counts = new Map<string, ModeOutcomeCount>();
+  const dailyMap = new Map<string, number>();
   for (const ev of events) {
     const ts = Date.parse(ev.createdAt);
     if (!Number.isNaN(ts)) {
       if (ts >= cutoff7d) attempts7d += 1;
       if (ts >= cutoff30d) attempts30d += 1;
+      const dayKey = utcDateKey(ts);
+      dailyMap.set(dayKey, (dailyMap.get(dayKey) ?? 0) + 1);
     }
     const key = `${ev.mode}\u0000${ev.outcome}`;
     const existing = counts.get(key);
@@ -170,9 +220,15 @@ export function computeUserStats(
     }
   }
 
+  const dailyCounts: DailyStudyPoint[] = [...dailyMap.entries()].map(([date, count]) => ({
+    date,
+    count,
+  }));
+
   return buildUserStatsFromAggregates(
     words,
-    { attempts7d, attempts30d, modeOutcomes: [...counts.values()] },
-    events
+    { attempts7d, attempts30d, modeOutcomes: [...counts.values()], dailyCounts },
+    events,
+    nowMs
   );
 }

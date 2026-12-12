@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { unlockAudio } from '../lib/audio.ts';
 import { computeLibraryStats } from '../lib/spacedRepetition.ts';
-import type { AppSettings, PracticeMode, WordEntry } from '../types/word.ts';
+import type { AppSettings, PracticeMode, UserStats, WordEntry } from '../types/word.ts';
+import { StudyRhythmCard } from './StudyRhythmCard.tsx';
 
 interface HomeDashboardProps {
   words: WordEntry[];
   settings: AppSettings;
+  userStats?: UserStats | null;
   onStartSession: (config: {
     mode: PracticeMode;
     count: number;
@@ -58,6 +60,7 @@ const MODE_OPTIONS: Array<{
 export function HomeDashboard({
   words,
   settings,
+  userStats,
   onStartSession,
   onQuickAddWord,
   onLoadStarterWords,
@@ -114,6 +117,14 @@ export function HomeDashboard({
           <div className="stat-label">Meaning mastered</div>
         </div>
       </div>
+
+      {userStats?.dailyActivity ? (
+        <StudyRhythmCard
+          dailyActivity={userStats.dailyActivity}
+          dailyGoal={settings.dailyGoal}
+          compact
+        />
+      ) : null}
 
       {words.length === 0 ? (
         <section className="card">

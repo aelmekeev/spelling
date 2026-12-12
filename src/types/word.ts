@@ -1,5 +1,6 @@
 import type { SessionRole } from '../../shared/auth.ts';
 import type { PracticeEventMode } from '../../shared/spacedRepetition.ts';
+import { DEFAULT_DAILY_GOAL, type DailyStudyPoint } from '../../shared/stats.ts';
 import type {
   ExplainVerdict,
   GeminiVoice,
@@ -92,6 +93,7 @@ export interface UserStats {
   };
   attempts7d: number;
   attempts30d: number;
+  dailyActivity?: DailyStudyPoint[];
   byMode: {
     spelling: { attempts: number; confident: number; hinted: number; missed: number };
     meaning: { attempts: number; confident: number; hinted: number; missed: number };
@@ -145,6 +147,7 @@ export interface AppSettings {
   showSynonymsOnReveal: boolean;
   keyboardLayout: KeyboardLayout;
   defaultSessionSize: number;
+  dailyGoal: number;
 }
 
 export interface SessionCard {
@@ -182,4 +185,5 @@ export const DEFAULT_SETTINGS: AppSettings = {
   showSynonymsOnReveal: true,
   keyboardLayout: 'qwerty',
   defaultSessionSize: 8,
+  dailyGoal: DEFAULT_DAILY_GOAL,
 };

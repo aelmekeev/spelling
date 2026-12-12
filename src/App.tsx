@@ -174,21 +174,31 @@ export function App() {
     void refreshWords(settings);
   }, [needsLogin, authChecking, isAdmin, settings, session?.token, refreshWords]);
 
-  // Refresh statistics whenever opening the Statistics tab
+  // Refresh statistics (including today's goal & 7-day study bar) on Practice and Stats tabs
   useEffect(() => {
-    if (activeTab !== 'stats' || needsLogin || isAdmin) return;
+    if (
+      (activeTab !== 'stats' && activeTab !== 'practice') ||
+      inSession ||
+      needsLogin ||
+      authChecking ||
+      isAdmin
+    ) {
+      return;
+    }
     let active = true;
     fetchUserStats(settings, words)
       .then((s) => {
         if (active) setUserStats(s);
       })
       .catch((err) => {
-        if (active) setBannerError(err instanceof Error ? err.message : 'Could not load stats.');
+        if (active && activeTab === 'stats') {
+          setBannerError(err instanceof Error ? err.message : 'Could not load stats.');
+        }
       });
     return () => {
       active = false;
     };
-  }, [activeTab, needsLogin, isAdmin, settings, words]);
+  }, [activeTab, inSession, needsLogin, authChecking, isAdmin, settings, words]);
 
   const handleSaveSettings = (next: AppSettings) => {
     saveSettings(next);
@@ -663,6 +673,7 @@ export function App() {
                   : 'Steady progress across Spelling, Meaning, and Explain Aloud.'
               }
               stats={userStats}
+              dailyGoal={settings.dailyGoal}
             />
           ) : (
             <div className="card">
@@ -675,6 +686,7 @@ export function App() {
           <HomeDashboard
             words={words}
             settings={settings}
+            userStats={userStats}
             onStartSession={startSession}
             onQuickAddWord={() => {
               setEditingWord(null);

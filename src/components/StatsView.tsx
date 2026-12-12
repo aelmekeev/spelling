@@ -1,10 +1,12 @@
 import { formatPracticeModeLabel } from '../lib/spacedRepetition.ts';
 import type { UserStats } from '../types/word.ts';
+import { StudyRhythmCard } from './StudyRhythmCard.tsx';
 
 interface StatsViewProps {
   title: string;
   subtitle?: string;
   stats: UserStats;
+  dailyGoal?: number;
   onBack?: () => void;
 }
 
@@ -23,7 +25,7 @@ function formatOutcome(outcome: string): { label: string; cls: string } {
   return { label: 'Revisit', cls: '' };
 }
 
-export function StatsView({ title, subtitle, stats, onBack }: StatsViewProps) {
+export function StatsView({ title, subtitle, stats, dailyGoal, onBack }: StatsViewProps) {
   return (
     <div className="dashboard-stack">
       {onBack ? (
@@ -62,6 +64,10 @@ export function StatsView({ title, subtitle, stats, onBack }: StatsViewProps) {
           <div className="stat-label">Practice cards (7 days)</div>
         </div>
       </div>
+
+      {stats.dailyActivity ? (
+        <StudyRhythmCard dailyActivity={stats.dailyActivity} dailyGoal={dailyGoal} />
+      ) : null}
 
       <div className="stats-panels-grid">
         <section className="card">

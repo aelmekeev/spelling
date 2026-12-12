@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { buildUserStatsFromAggregates } from '../shared/stats.ts';
+import {
+  buildDailyActivitySeries,
+  buildUserStatsFromAggregates,
+  computeUserStats,
+  DEFAULT_DAILY_GOAL,
+} from '../shared/stats.ts';
 import { createStarterWords } from '../src/lib/starterWords.ts';
 
 describe('aggregated user statistics', () => {
@@ -70,5 +75,42 @@ describe('aggregated user statistics', () => {
     });
     expect(stats.recentEvents.length).toBe(25);
     expect(stats.trickyWords[0]?.id).toBe(words[1].id);
+  });
+
+  it('builds a contiguous 7-day dailyActivity series filling missed days with 0 and defaults daily goal to 30', () => {
+    expect(DEFAULT_DAILY_GOAL).toBe(30);
+    const nowMs = Date.parse('2026-12-12T12:00:00.000Z');
+    const series = buildDailyActivitySeries(
+      [
+        { date: '2026-12-08', count: 14 },
+        { date: '2026-12-10', count: 32 },
+        { date: '2026-12-12', count: 18 },
+      ],
+      nowMs,
+      7
+    );
+
+    expect(series).toEqual([
+      { date: '2026-12-06', count: 0 },
+      { date: '2026-12-07', count: 0 },
+      { date: '2026-12-08', count: 14 },
+      { date: '2026-12-09', count: 0 },
+      { date: '2026-12-10', count: 32 },
+      { date: '2026-12-11', count: 0 },
+      { date: '2026-12-12', count: 18 },
+    ]);
+
+    const localStats = computeUserStats(
+      createStarterWords(),
+      [
+        { id: '1', word: 'benevolent', mode: 'spelling', outcome: 'correct', createdAt: '2026-12-12T09:00:00.000Z' },
+        { id: '2', word: 'benevolent', mode: 'meaning', outcome: 'correct', createdAt: '2026-12-12T09:01:00.000Z' },
+        { id: '3', word: 'benevolent', mode: 'cloze_choice', outcome: 'correct', createdAt: '2026-12-10T09:00:00.000Z' },
+      ],
+      nowMs
+    );
+    expect(localStats.dailyActivity.length).toBe(7);
+    expect(localStats.dailyActivity[6]).toEqual({ date: '2026-12-12', count: 2 });
+    expect(localStats.dailyActivity[4]).toEqual({ date: '2026-12-10', count: 1 });
   });
 });

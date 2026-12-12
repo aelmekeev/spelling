@@ -1226,6 +1226,120 @@ dialog.app-dialog::backdrop {
   align-items: stretch;
 }
 
+.rhythm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rhythm-card-compact {
+  padding: 16px 18px;
+}
+
+.rhythm-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.rhythm-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rhythm-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+}
+
+.rhythm-goal-track {
+  width: 100%;
+  height: 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+
+.rhythm-goal-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+
+.rhythm-goal-fill.is-complete {
+  background: var(--success);
+}
+
+.rhythm-week-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding-top: 2px;
+}
+
+.rhythm-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.rhythm-day-count {
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  line-height: 1;
+}
+
+.rhythm-day.is-today .rhythm-day-count {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.rhythm-bar-track {
+  width: 100%;
+  max-width: 34px;
+  height: 44px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+}
+
+.rhythm-day.is-today .rhythm-bar-track {
+  border-color: var(--border-strong);
+}
+
+.rhythm-bar-fill {
+  width: 100%;
+  border-radius: 6px;
+  background: var(--accent);
+  transition: height 0.25s ease;
+}
+
+.rhythm-bar-fill.is-complete {
+  background: var(--success);
+}
+
+.rhythm-day-label {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.rhythm-day.is-today .rhythm-day-label {
+  color: var(--ink);
+  font-weight: 700;
+}
+
 @media (max-width: 760px) {
   .stats-panels-grid {
     grid-template-columns: 1fr;

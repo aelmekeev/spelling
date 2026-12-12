@@ -81,7 +81,7 @@ flowchart LR
 │   │       └── session.ts      # localStorage persistence for signed Bearer token & adminBackup
 │   └── components/             # UI components (Header, HomeDashboard, Spelling/Meaning/Cloze/Explain,
 │                               # CustomKeyboard, WordLibrary, WordEditorDialog, AddByTagDialog,
-│                               # StatsView, AdminDashboard, AdminBulkAddDialog, AuthScreen,
+│                               # StatsView, StudyRhythmCard, AdminDashboard, AdminBulkAddDialog, AuthScreen,
 │                               # SettingsDialog, SessionSummary, ModalDialog)
 ├── worker/                     # Cloudflare Worker backend
 │   ├── wrangler.toml           # Worker bindings (DB D1, AUDIO_CACHE R2) & env vars

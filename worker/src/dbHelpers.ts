@@ -110,8 +110,9 @@ export async function loadUserStatsFromD1(
 ): Promise<ComputedUserStats> {
   const cutoff7d = new Date(nowMs - 7 * 24 * 60 * 60 * 1000).toISOString();
   const cutoff30d = new Date(nowMs - 30 * 24 * 60 * 60 * 1000).toISOString();
+  const cutoffDailyIso = `${new Date(nowMs - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)}T00:00:00.000Z`;
 
-  const [wordsRes, windowRow, modeRes, recentRes] = await Promise.all([
+  const [wordsRes, windowRow, modeRes, dailyRes, recentRes] = await Promise.all([
     db
       .prepare('SELECT id, word, progress_json, created_at FROM user_words WHERE user_id = ?')
       .bind(userId)
@@ -135,6 +136,15 @@ export async function loadUserStatsFromD1(
       )
       .bind(userId)
       .all<{ mode: string; outcome: string; cnt: number }>(),
+    db
+      .prepare(
+        `SELECT SUBSTR(created_at, 1, 10) AS day, COUNT(*) AS cnt
+         FROM practice_events
+         WHERE user_id = ? AND created_at >= ?
+         GROUP BY SUBSTR(created_at, 1, 10)`
+      )
+      .bind(userId, cutoffDailyIso)
+      .all<{ day: string; cnt: number }>(),
     db
       .prepare(
         `SELECT id, user_id, user_word_id, word, mode, outcome, created_at
@@ -163,8 +173,13 @@ export async function loadUserStatsFromD1(
         outcome: r.outcome,
         count: Number(r.cnt ?? 0),
       })),
+      dailyCounts: (dailyRes.results ?? []).map((r) => ({
+        date: r.day,
+        count: Number(r.cnt ?? 0),
+      })),
     },
-    (recentRes.results ?? []).map(rowToStatsEvent)
+    (recentRes.results ?? []).map(rowToStatsEvent),
+    nowMs
   );
 }
 

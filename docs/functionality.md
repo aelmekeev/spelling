@@ -151,7 +151,8 @@ Each word tracks **Spelling** and **Meaning** independently across 5 Leitner box
 ## 7. Stats Tab (`StatsView.tsx`)
 
 Reused identically for both a student's own **Stats** tab and Admin's **View stats** drill-down:
-- Summary tiles: Total words, Spelling mastered, Meaning mastered, Attempts in last 7 days (plus 30-day subtitle).
+- Summary tiles: Total words, Spelling mastered, Meaning mastered, Attempts in last 7 days.
+- **Daily Goal & 7-Day Study Rhythm** (`StudyRhythmCard.tsx`, also shown compactly on the Practice home screen): tracks today's reviewed cards against the configurable daily goal (default **30 words/day**) alongside a calm 7-day bar chart (*"Practised X of the last 7 days · Y words reviewed"*) with no broken-streak guilt.
 - Mastery breakdown table (New / Learning / Familiar / Mastered for Spelling and Meaning).
 - Performance by mode (Spelling, Meaning, Explain Aloud).
 - **Tricky words** list (top 12 words with attempts > 0 and box ≤ 1, sorted by misses).
@@ -179,6 +180,7 @@ Reused identically for both a student's own **Stats** tab and Admin's **View sta
   - On-screen keyboard layout: *QWERTY* or *Alphabetical (A–Z)*
   - Reading speed (`0.70×` – `1.15×`)
   - Default session length (`5`, `8`, `10`, `15`)
+  - Daily study goal (`10`, `15`, `20`, `30`, `40`, `50` words/day; default `30`)
   - Toggles: Auto-play word audio, Show blank letter slots, Require retype on mistake, Show synonyms & antonyms on reveal
   - Voice reader (`gemini-with-fallback` vs `browser-only`) and **Clear cached audio** (device IndexedDB cache)
 - **Storage, Sync & Gemini AI** (shown to Admin or when signed out / browser-only):
